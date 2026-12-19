@@ -100,42 +100,16 @@ const machineIdStore = useMachineIdStore();
 const backupStore = useBackupStore();
 const dialogStore = useDialogStore();
 
-const { canModify, isLoading, currentGuid } = storeToRefs(machineIdStore);
+const { canModify, isLoading } = storeToRefs(machineIdStore);
 
 async function handleBackup() {
-  // 先加载备份列表以检查是否已存在相同 GUID 的备份
-  await backupStore.loadBackups();
-
-  // 检查是否已存在相同 GUID 的系统备份
-  const existingBackup = backupStore.backups.find(
-    b => b.guid.toLowerCase() === currentGuid.value.toLowerCase()
-  );
-
-  let forceCreate = false;
-  if (existingBackup) {
-    // 已存在相同 GUID 的备份，弹窗提醒用户
-    const confirmed = await dialogStore.showConfirm({
-      title: '备份已存在',
-      message: `当前机器码已在 ${existingBackup.formattedDate || new Date(existingBackup.timestamp * 1000).toLocaleString('zh-CN')} 备份过。\n\n是否仍然要创建新的备份？`,
-      confirmText: '仍要备份',
-      cancelText: '取消',
-      variant: 'default',
-      type: 'warning',
-    });
-
-    if (!confirmed) {
-      return; // 用户取消，不创建备份
-    }
-    forceCreate = true; // 用户确认强制创建
-  }
-
-  const result = await backupStore.createBackup('手动备份', forceCreate);
+  // 每次手动备份都是新的、带校验和的原始值快照；去重不阻止创建写前影像。
+  const result = await backupStore.createBackup('手动备份');
   if (result.success) {
-    if (result.message === '该机器码已存在备份，已跳过') {
-      await dialogStore.showWarning('备份提示', '该机器码已存在备份，未创建新备份');
-    } else {
-      await dialogStore.showSuccess('备份成功', result.message || '机器码已备份');
-    }
+    await dialogStore.showSuccess(
+      '备份成功',
+      `已保存经过校验的原始快照：${result.data?.guid || ''}`
+    );
   } else {
     await dialogStore.showError('备份失败', result.error || '备份过程中发生错误');
   }

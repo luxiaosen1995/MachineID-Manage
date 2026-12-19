@@ -1,78 +1,90 @@
-/**
- * ReplaceModal 组件单元测试
- * TDD 实践：测试驱动开发
- */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
-import { setActivePinia, createPinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import ReplaceModal from '@components/modals/ReplaceModal.vue';
+import { useDialogStore } from '@stores/dialog';
+import { useMachineIdStore } from '@stores/machineId';
 
-// Mock 依赖
-vi.mock('lucide-vue-next', () => ({
-  X: { render: () => null },
-  AlertTriangle: { render: () => null },
-  Edit3: { render: () => null },
-}));
+const A = '550E8400-E29B-41D4-A716-446655440000';
+const B = '12345678-1234-4234-8234-123456789012';
 
-vi.mock('@utils', () => ({
-  cn: (...args: unknown[]) => args.filter(Boolean).join(' '),
-  isValidGuid: (guid: string) => /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(guid),
-}));
+function mountModal() {
+  const dialog = useDialogStore();
+  dialog.replaceModalVisible = true;
+  return {
+    dialog,
+    wrapper: mount(ReplaceModal, { global: { stubs: { Teleport: true } } }),
+  };
+}
 
-describe('ReplaceModal Component', () => {
+describe('ReplaceModal real validation and confirmation flow', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
+  afterEach(() => vi.restoreAllMocks());
 
-  describe('渲染', () => {
-    it('应正确渲染模态框结构', () => {
-      const wrapper = mount(ReplaceModal, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading"><slot /></button>',
-            },
-            Teleport: {
-              template: '<div><slot /></div>',
-            },
-          },
-        },
-      });
-
-      // 检查模态框基本结构 - 使用更通用的选择器
-      expect(wrapper.find('.bg-slate-800').exists() || wrapper.find('div').exists()).toBe(true);
-    });
+  it('rejects invalid input using the real isValidGuid without stubbing it', async () => {
+    const { wrapper } = mountModal();
+    await wrapper.vm.$nextTick();
+    const input = wrapper.find('input[maxlength="36"]');
+    await input.setValue('not-a-valid-guid');
+    await input.trigger('blur');
+    const confirm = wrapper.findAll('button').find((button) => button.text().includes('确认替换'))!;
+    expect(confirm.attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).toContain('长度错误');
+    expect(wrapper.text()).not.toContain('GUID 格式正确');
   });
 
-  describe('GUID 格式验证', () => {
-    const validGuids = [
-      '550E8400-E29B-41D4-A716-446655440000',
-      '12345678-1234-1234-1234-123456789012',
-      '00000000-0000-0000-0000-000000000000',
-      'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF',
-    ];
-
-    const invalidGuids = [
-      'invalid-guid',
-      '550E8400-E29B-41D4-A716',
-      '550E8400E29B41D4A716446655440000',
-      '550E8400-E29B-41D4-A716-44665544000',
-      '550E8400-E29B-41D4-A716-4466554400000',
-      '550E8400-E29B-41D4-A716-44665544000G',
-      '',
-    ];
-
-    it.each(validGuids)('应接受有效的 GUID: %s', async (guid) => {
-      const { isValidGuid } = await import('@utils');
-      expect(isValidGuid(guid)).toBe(true);
+  it('accepts valid lowercase input, writes canonical target and handles committed success', async () => {
+    const dialog = useDialogStore();
+    const machine = useMachineIdStore();
+    vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
+    const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    const write = vi.spyOn(machine, 'writeMachineId').mockResolvedValue({
+      success: true,
+      message: '替换成功',
+      status: 'committed',
+      warnings: [],
     });
+    const { wrapper } = mountModal();
+    await wrapper.vm.$nextTick();
 
-    it.each(invalidGuids)('应拒绝无效的 GUID: %s', async (guid) => {
-      const { isValidGuid } = await import('@utils');
-      expect(isValidGuid(guid)).toBe(false);
-    });
+    const input = wrapper.find('input[maxlength="36"]');
+    await input.setValue(B.toLowerCase());
+    await wrapper.find('input[maxlength="200"]').setValue('手工备注');
+    const confirm = wrapper.findAll('button').find((button) => button.text().includes('确认替换'))!;
+    expect(confirm.attributes('disabled')).toBeUndefined();
+    await confirm.trigger('click');
+    await flushPromises();
+
+    expect(write).toHaveBeenCalledWith(B, '手工备注');
+    expect(showSuccess).toHaveBeenCalledWith('替换成功', '替换成功');
+  });
+
+  it('shows rolledBack as failure with original intact and inconsistent with urgent recovery wording', async () => {
+    for (const status of ['rolledBack', 'inconsistent'] as const) {
+      setActivePinia(createPinia());
+      const dialog = useDialogStore();
+      const machine = useMachineIdStore();
+      vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
+      const showError = vi.spyOn(dialog, 'showError').mockResolvedValue();
+      vi.spyOn(machine, 'writeMachineId').mockResolvedValue({
+        success: false,
+        status,
+        error: '后端结论',
+        message: '后端结论',
+        warnings: [],
+      });
+      const { wrapper } = mountModal();
+      await wrapper.vm.$nextTick();
+      await wrapper.find('input[maxlength="36"]').setValue(A);
+      const confirm = wrapper.findAll('button').find((button) => button.text().includes('确认替换'))!;
+      await confirm.trigger('click');
+      await flushPromises();
+
+      const title = status === 'rolledBack' ? '替换未生效，原值已确认' : '状态不一致，请立即恢复';
+      expect(showError).toHaveBeenCalledWith(title, expect.any(String));
+    }
   });
 });

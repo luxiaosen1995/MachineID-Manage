@@ -25,6 +25,7 @@
               </div>
               <button
                 class="text-slate-400 hover:text-white transition-colors"
+                aria-label="关闭"
                 @click="close"
               >
                 <X class="w-5 h-5" />
@@ -231,6 +232,19 @@ async function handleReplace() {
     if (result.success) {
       close();
       await dialogStore.showSuccess('替换成功', result.message || '机器码已成功替换');
+      if (result.warnings?.length) {
+        await dialogStore.showWarning('后续记录提醒', result.warnings.join('\n'));
+      }
+    } else if (result.status === 'rolledBack') {
+      await dialogStore.showError(
+        '替换未生效，原值已确认',
+        result.message || '写入校验失败，但已确认原 MachineGuid 未改变。'
+      );
+    } else if (result.status === 'inconsistent') {
+      await dialogStore.showError(
+        '状态不一致，请立即恢复',
+        result.message || '回滚未成功，请关闭所有修改操作，并在恢复提示中从备份还原。'
+      );
     } else {
       await dialogStore.showError('替换失败', result.error || '替换过程中发生错误');
     }

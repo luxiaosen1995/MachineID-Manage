@@ -16,7 +16,7 @@
 
 ### 1. 报告 Bug / Reporting Bugs
 
-如果您发现了 Bug，请通过 [GitHub Issues](https://github.com/luxiaosen8/MachineID-Manage/issues) 报告。报告时请包含：
+如果您发现了 Bug，请通过 [GitHub Issues](https://github.com/luxiaosen1995/MachineID-Manage/issues) 报告。报告时请包含：
 
 - Bug 的清晰描述
 - 复现步骤
@@ -26,7 +26,7 @@
 
 ### 2. 提出建议 / Suggesting Features
 
-我们欢迎新想法！请通过 [GitHub Issues](https://github.com/luxiaosen8/MachineID-Manage/issues) 提出功能建议，包括：
+我们欢迎新想法！请通过 [GitHub Issues](https://github.com/luxiaosen1995/MachineID-Manage/issues) 提出功能建议，包括：
 
 - 功能描述
 - 使用场景
@@ -45,7 +45,7 @@ git clone https://github.com/YOUR-USERNAME/MachineID-Manage.git
 cd MachineID-Manage
 
 # 添加上游仓库
-git remote add upstream https://github.com/luxiaosen8/MachineID-Manage.git
+git remote add upstream https://github.com/luxiaosen1995/MachineID-Manage.git
 ```
 
 #### 创建分支
@@ -190,7 +190,7 @@ MachineID-Manage/
 
 3. 克隆并设置项目：
    ```bash
-   git clone https://github.com/luxiaosen8/MachineID-Manage.git
+   git clone https://github.com/luxiaosen1995/MachineID-Manage.git
    cd MachineID-Manage
    npm install
    ```
@@ -241,8 +241,8 @@ MachineID-Manage/
 
 如果您有任何问题或建议，请通过以下方式联系我们：
 
-- **GitHub Issues**: [https://github.com/luxiaosen8/MachineID-Manage/issues](https://github.com/luxiaosen8/MachineID-Manage/issues)
-- **项目 Wiki**: [https://github.com/luxiaosen8/MachineID-Manage/wiki](https://github.com/luxiaosen8/MachineID-Manage/wiki)
+- **GitHub Issues**: [https://github.com/luxiaosen1995/MachineID-Manage/issues](https://github.com/luxiaosen1995/MachineID-Manage/issues)
+- **项目 Wiki**: [https://github.com/luxiaosen1995/MachineID-Manage/wiki](https://github.com/luxiaosen1995/MachineID-Manage/wiki)
 
 ---
 

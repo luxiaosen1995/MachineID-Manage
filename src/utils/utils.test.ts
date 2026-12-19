@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isValidGuid, generateGuid, cn } from './index';
+import { isValidGuid, cn } from './index';
 
 describe('工具函数测试', () => {
   describe('isValidGuid', () => {
@@ -33,28 +33,14 @@ describe('工具函数测试', () => {
     });
   });
 
-  describe('generateGuid', () => {
-    it('应该生成有效的 GUID', () => {
-      const guid = generateGuid();
-      expect(isValidGuid(guid)).toBe(true);
-    });
-
-    it('应该生成唯一的 GUID', () => {
-      const guids = new Set<string>();
-      for (let i = 0; i < 100; i++) {
-        guids.add(generateGuid());
-      }
-      expect(guids.size).toBe(100);
-    });
-  });
-
   describe('cn', () => {
     it('应该合并类名', () => {
       expect(cn('class1', 'class2')).toBe('class1 class2');
     });
 
     it('应该处理条件类名', () => {
-      expect(cn('class1', false && 'class2', 'class3')).toBe('class1 class3');
+      const enabled = false;
+      expect(cn('class1', enabled && 'class2', 'class3')).toBe('class1 class3');
     });
 
     it('应该处理对象形式', () => {

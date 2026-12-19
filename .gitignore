@@ -40,6 +40,11 @@ yarn-error.log*
 
 # Privacy sensitive data - Machine ID backups
 src-tauri/backups.json
+src-tauri/operation.json
+src-tauri/recovery-report.json
+src-tauri/operation.lock
+src-tauri/*.bak
+src-tauri/.data/
 
 # Project management (Trae beads - task tracking)
 .beads/

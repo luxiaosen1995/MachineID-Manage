@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { storeToRefs } from 'pinia';
 import { 
   CheckCircle2, 
   XCircle, 
@@ -55,11 +56,11 @@ import { useDialogStore } from '@stores';
 import Button from './Button.vue';
 
 const dialogStore = useDialogStore();
-const { alertVisible, alertConfig } = dialogStore;
+const { alertVisible, alertConfig } = storeToRefs(dialogStore);
 
 // 根据类型确定图标
 const iconComponent = computed(() => {
-  switch (alertConfig.type) {
+  switch (alertConfig.value.type) {
     case 'success':
       return CheckCircle2;
     case 'error':
@@ -76,7 +77,7 @@ const iconComponent = computed(() => {
 
 // 图标背景色
 const iconBgClass = computed(() => {
-  switch (alertConfig.type) {
+  switch (alertConfig.value.type) {
     case 'success':
       return 'bg-emerald-500/20';
     case 'error':
@@ -93,7 +94,7 @@ const iconBgClass = computed(() => {
 
 // 图标颜色
 const iconClass = computed(() => {
-  switch (alertConfig.type) {
+  switch (alertConfig.value.type) {
     case 'success':
       return 'text-emerald-400';
     case 'error':
@@ -110,7 +111,7 @@ const iconClass = computed(() => {
 
 // 按钮样式
 const buttonVariant = computed(() => {
-  switch (alertConfig.type) {
+  switch (alertConfig.value.type) {
     case 'success':
       return 'default';
     case 'error':

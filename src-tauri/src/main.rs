@@ -1,24 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use crate::machine_id::clear_all_backups as machine_id_clear_all_backups;
-use crate::machine_id::get_backup_count as machine_id_get_backup_count;
-use crate::machine_id::list_backups as machine_id_list_backups;
-use crate::machine_id::update_backup_description as machine_id_update_backup_description;
-use crate::machine_id::{
-    backup_current_machine_guid, delete_backup, generate_random_guid, generate_random_machine_guid,
-    read_machine_guid, restore_backup_by_id, test_registry_write_access, write_machine_guid,
-    BackupError, MachineIdBackup, RestoreInfo, WriteResult,
+use std::path::Path;
+
+use serde::Serialize;
+use tracing::{error, info, warn};
+
+use crate::machine_id::{service, BackupError};
+use crate::model::{
+    BackupListItem, PendingPreview, RecoveryReport, TransactionOutcome, TransactionStatus,
 };
 use crate::platform::permissions::{
     check_admin_permissions, check_restart_state, request_elevation, RestartResult,
 };
-use tracing::{error, info, warn};
+use crate::storage::{ExportResult, ImportResult};
 
 mod machine_id;
+mod model;
 mod platform;
+mod registry;
+mod storage;
 
-/// 将内部错误转换为用户友好的错误信息
-/// 避免泄露敏感信息如文件路径等
 fn sanitize_error_for_user(error: &BackupError) -> String {
     match error {
         BackupError::InsufficientPermissions => {
@@ -29,507 +30,199 @@ fn sanitize_error_for_user(error: &BackupError) -> String {
         BackupError::BackupNotFound(_) => "指定的备份不存在".to_string(),
         BackupError::RegistryWriteError(_) => "注册表写入失败，请检查权限或系统状态".to_string(),
         BackupError::RegistryError(_) => "注册表读取失败，请检查系统状态".to_string(),
-        BackupError::StorageError(_) => "存储操作失败，请检查磁盘空间".to_string(),
-        BackupError::ParseError(_) => "数据解析失败".to_string(),
+        BackupError::StorageError(_) => {
+            "存储操作失败，请检查磁盘空间和当前用户数据目录权限".to_string()
+        }
+        BackupError::InvalidBackup(_) => "备份无效或已损坏，已拒绝该操作".to_string(),
+        BackupError::UnsupportedOriginal(_) => {
+            "当前 MachineGuid 不是标准 REG_SZ 格式，无法安全替换".to_string()
+        }
+        BackupError::TargetSameAsCurrent => "目标机器码与当前值相同".to_string(),
+        BackupError::SourceChanged => {
+            "检测到 MachineGuid 已被其他程序修改，操作已中止且未覆盖".to_string()
+        }
+        BackupError::PreviewExpired => "生成的 GUID 预览已过期，请重新生成".to_string(),
+        BackupError::PreviewNotFound => "预览不存在或已被使用，请重新生成".to_string(),
+        BackupError::OperationBusy => "另一个机器码操作正在进行，请稍后重试".to_string(),
+        BackupError::PendingRecovery(_) => {
+            "检测到未完成或状态不一致的操作，请先处理恢复提示".to_string()
+        }
+        BackupError::LastSafetyBackup => {
+            "这是当前机器码最后一份安全备份，请确认后再删除或先导出".to_string()
+        }
         BackupError::UnsupportedPlatform => "当前操作系统不支持此功能".to_string(),
     }
 }
 
-#[derive(serde::Serialize)]
-struct MachineIdResponse {
+fn command_error(error: BackupError) -> String {
+    warn!("机器码命令失败: {}（{}）", error, error.kind());
+    sanitize_error_for_user(&error)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadMachineIdResponse {
     success: bool,
     guid: String,
     source: String,
-    error: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-struct BackupResponse {
-    success: bool,
-    backup: Option<MachineIdBackup>,
-    skipped: bool,
-    error: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-struct BackupListResponse {
-    success: bool,
-    backups: Vec<MachineIdBackup>,
-    count: usize,
-    error: Option<String>,
 }
 
 #[tauri::command]
-fn read_machine_id() -> Result<MachineIdResponse, String> {
+fn read_machine_id() -> Result<ReadMachineIdResponse, String> {
     info!("读取机器码");
-    match read_machine_guid() {
-        Ok(machine_id) => Ok(MachineIdResponse {
-            success: true,
-            guid: machine_id.guid,
-            source: machine_id.source,
-            error: None,
-        }),
-        Err(e) => {
-            warn!("读取机器码失败: {}", e);
-            Ok(MachineIdResponse {
-                success: false,
-                guid: String::new(),
-                source: String::new(),
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+    let (guid, source) = service()
+        .map_err(command_error)?
+        .read_current_guid()
+        .map_err(command_error)?;
+    Ok(ReadMachineIdResponse {
+        success: true,
+        guid,
+        source,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupResponse {
+    success: bool,
+    backup: Option<BackupListItem>,
 }
 
 #[tauri::command]
 fn backup_machine_guid(description: Option<String>) -> Result<BackupResponse, String> {
-    info!("备份机器码");
-    match backup_current_machine_guid(description) {
-        Ok(backup) => {
-            let skipped = backup.is_none();
-            Ok(BackupResponse {
-                success: true,
-                backup,
-                skipped,
-                error: None,
-            })
-        }
-        Err(e) => {
-            warn!("备份机器码失败: {}", e);
-            Ok(BackupResponse {
-                success: false,
-                backup: None,
-                skipped: false,
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+    info!("创建手动机器码备份");
+    let backup = service()
+        .map_err(command_error)?
+        .create_manual_backup(description)
+        .map_err(command_error)?;
+    Ok(BackupResponse {
+        success: true,
+        backup: Some(backup),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupListResponse {
+    success: bool,
+    backups: Vec<BackupListItem>,
+    count: usize,
 }
 
 #[tauri::command]
 fn list_backups() -> Result<BackupListResponse, String> {
     info!("获取备份列表");
-    match machine_id_list_backups() {
-        Ok(backups) => Ok(BackupListResponse {
-            success: true,
-            backups: backups.clone(),
-            count: backups.len(),
-            error: None,
-        }),
-        Err(e) => {
-            warn!("获取备份列表失败: {}", e);
-            Ok(BackupListResponse {
-                success: false,
-                backups: Vec::new(),
-                count: 0,
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+    let backups = service()
+        .map_err(command_error)?
+        .list_backups()
+        .map_err(command_error)?;
+    Ok(BackupListResponse {
+        success: true,
+        count: backups.len(),
+        backups,
+    })
 }
 
-#[tauri::command]
-fn delete_backup_by_id(id: String) -> Result<BackupResponse, String> {
-    info!("删除备份: {}", id);
-    match delete_backup(&id) {
-        Ok(_) => Ok(BackupResponse {
-            success: true,
-            backup: None,
-            skipped: false,
-            error: None,
-        }),
-        Err(e) => {
-            warn!("删除备份失败: {}", e);
-            Ok(BackupResponse {
-                success: false,
-                backup: None,
-                skipped: false,
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
-}
-
-#[tauri::command]
-fn clear_all_backups() -> Result<BackupResponse, String> {
-    info!("清空所有备份");
-    match machine_id_clear_all_backups() {
-        Ok(_) => Ok(BackupResponse {
-            success: true,
-            backup: None,
-            skipped: false,
-            error: None,
-        }),
-        Err(e) => {
-            warn!("清空备份失败: {}", e);
-            Ok(BackupResponse {
-                success: false,
-                backup: None,
-                skipped: false,
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
-}
-
-#[derive(serde::Serialize)]
-struct UpdateBackupDescriptionResponse {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionResponse {
     success: bool,
-    backup: Option<MachineIdBackup>,
-    error: Option<String>,
+}
+
+#[tauri::command]
+fn delete_backup_by_id(id: String, confirm_last: bool) -> Result<ActionResponse, String> {
+    info!("删除备份: {}", id);
+    service()
+        .map_err(command_error)?
+        .delete_backup(&id, confirm_last)
+        .map_err(command_error)?;
+    Ok(ActionResponse { success: true })
+}
+
+#[tauri::command]
+fn clear_all_backups(confirm_last: bool) -> Result<ActionResponse, String> {
+    info!("清空所有备份");
+    service()
+        .map_err(command_error)?
+        .clear_all_backups(confirm_last)
+        .map_err(command_error)?;
+    Ok(ActionResponse { success: true })
 }
 
 #[tauri::command]
 fn update_backup_description_command(
     id: String,
     description: Option<String>,
-) -> Result<UpdateBackupDescriptionResponse, String> {
+) -> Result<BackupResponse, String> {
     info!("更新备份描述: {}", id);
-
-    // 限制描述长度
-    let description = description.map(|d| {
-        if d.len() > MAX_DESCRIPTION_LENGTH {
-            d.chars().take(MAX_DESCRIPTION_LENGTH).collect()
-        } else {
-            d
-        }
-    });
-
-    match machine_id_update_backup_description(&id, description) {
-        Ok(backup) => Ok(UpdateBackupDescriptionResponse {
-            success: true,
-            backup: Some(backup),
-            error: None,
-        }),
-        Err(e) => {
-            warn!("更新备份描述失败: {}", e);
-            Ok(UpdateBackupDescriptionResponse {
-                success: false,
-                backup: None,
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+    let backup = service()
+        .map_err(command_error)?
+        .update_backup_description(&id, description)
+        .map_err(command_error)?;
+    Ok(BackupResponse {
+        success: true,
+        backup: Some(backup),
+    })
 }
-
-#[derive(serde::Serialize)]
-struct BackupCountResponse {
-    success: bool,
-    count: usize,
-    error: Option<String>,
-}
-
-#[tauri::command]
-fn get_backup_count() -> Result<BackupCountResponse, String> {
-    match machine_id_get_backup_count() {
-        Ok(count) => Ok(BackupCountResponse {
-            success: true,
-            count,
-            error: None,
-        }),
-        Err(e) => Ok(BackupCountResponse {
-            success: false,
-            count: 0,
-            error: Some(sanitize_error_for_user(&e)),
-        }),
-    }
-}
-
-#[derive(serde::Serialize)]
-struct WriteGuidResponse {
-    success: bool,
-    previous_guid: String,
-    new_guid: String,
-    pre_backup: Option<MachineIdBackup>,
-    post_backup: Option<MachineIdBackup>,
-    message: String,
-    error: Option<String>,
-}
-
-// 常量定义
-const MAX_DESCRIPTION_LENGTH: usize = 200;
-const GUID_LENGTH: usize = 36;
 
 #[tauri::command]
 fn write_machine_guid_command(
     new_guid: String,
     description: Option<String>,
-) -> Result<WriteGuidResponse, String> {
-    info!("写入机器码: {}", new_guid);
-
-    // 验证 GUID 长度
-    if new_guid.len() != GUID_LENGTH {
-        return Ok(WriteGuidResponse {
-            success: false,
-            previous_guid: String::new(),
-            new_guid: String::new(),
-            pre_backup: None,
-            post_backup: None,
-            message: String::new(),
-            error: Some(format!("GUID 长度必须为 {} 个字符", GUID_LENGTH)),
-        });
-    }
-
-    // 限制描述长度
-    let description = description.map(|d| {
-        if d.len() > MAX_DESCRIPTION_LENGTH {
-            d.chars().take(MAX_DESCRIPTION_LENGTH).collect()
-        } else {
-            d
-        }
-    });
-
-    // 服务端二次验证权限
-    let perm_check = check_admin_permissions();
-    if !perm_check.has_permission {
-        warn!("权限不足，拒绝写入操作");
-        return Ok(WriteGuidResponse {
-            success: false,
-            previous_guid: String::new(),
-            new_guid: String::new(),
-            pre_backup: None,
-            post_backup: None,
-            message: String::new(),
-            error: Some("权限不足，需要管理员权限".to_string()),
-        });
-    }
-
-    match write_machine_guid(&new_guid, description) {
-        Ok(WriteResult {
-            previous_guid,
-            new_guid: current_guid,
-            pre_backup,
-            post_backup,
-        }) => Ok(WriteGuidResponse {
-            success: true,
-            previous_guid,
-            new_guid: current_guid.clone(),
-            pre_backup,
-            post_backup,
-            message: format!("成功将 MachineGuid 替换为: {}", current_guid),
-            error: None,
-        }),
-        Err(e) => {
-            warn!("写入机器码失败: {}", e);
-            Ok(WriteGuidResponse {
-                success: false,
-                previous_guid: String::new(),
-                new_guid: String::new(),
-                pre_backup: None,
-                post_backup: None,
-                message: String::new(),
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+) -> Result<TransactionOutcome, String> {
+    info!("请求替换机器码");
+    service()
+        .map_err(command_error)?
+        .write_machine_guid(&new_guid, description)
+        .map_err(command_error)
 }
 
-#[derive(serde::Serialize)]
-struct GenerateRandomGuidResponse {
-    success: bool,
-    previous_guid: String,
-    new_guid: String,
-    pre_backup: Option<MachineIdBackup>,
-    post_backup: Option<MachineIdBackup>,
-    message: String,
-    error: Option<String>,
-}
-
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PreviewGuidResponse {
     success: bool,
+    preview_id: String,
     guid: String,
-    error: Option<String>,
+    expires_at: u64,
 }
 
-#[derive(serde::Serialize)]
-struct RestoreBackupResponse {
-    success: bool,
-    previous_guid: String,
-    restored_guid: String,
-    pre_backup: Option<MachineIdBackup>,
-    restored_from: Option<MachineIdBackup>,
-    message: String,
-    error: Option<String>,
-}
-
-#[tauri::command]
-fn restore_backup_by_id_command(id: String) -> Result<RestoreBackupResponse, String> {
-    info!("恢复备份: {}", id);
-
-    // 服务端二次验证权限
-    let perm_check = check_admin_permissions();
-    if !perm_check.has_permission {
-        warn!("权限不足，拒绝恢复操作");
-        return Ok(RestoreBackupResponse {
-            success: false,
-            previous_guid: String::new(),
-            restored_guid: String::new(),
-            pre_backup: None,
-            restored_from: None,
-            message: String::new(),
-            error: Some("权限不足，需要管理员权限".to_string()),
-        });
-    }
-
-    match restore_backup_by_id(&id) {
-        Ok(RestoreInfo {
-            previous_guid,
-            restored_guid,
-            pre_backup,
-            restored_from,
-        }) => Ok(RestoreBackupResponse {
-            success: true,
-            previous_guid,
-            restored_guid: restored_guid.clone(),
-            pre_backup,
-            restored_from: Some(restored_from),
-            message: format!("恢复成功: {}", restored_guid),
-            error: None,
-        }),
-        Err(e) => {
-            warn!("恢复备份失败: {}", e);
-            Ok(RestoreBackupResponse {
-                success: false,
-                previous_guid: String::new(),
-                restored_guid: String::new(),
-                pre_backup: None,
-                restored_from: None,
-                message: String::new(),
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
-}
-
-/// 预览随机生成的 GUID
-/// 用于前端显示预览值，确保预览值和实际替换值一致
 #[tauri::command]
 fn preview_random_guid_command() -> Result<PreviewGuidResponse, String> {
-    match generate_random_guid() {
-        Ok(guid) => Ok(PreviewGuidResponse {
-            success: true,
-            guid,
-            error: None,
-        }),
-        Err(e) => {
-            warn!("生成预览 GUID 失败: {}", e);
-            Ok(PreviewGuidResponse {
-                success: false,
-                guid: String::new(),
-                error: Some(sanitize_error_for_user(&e)),
-            })
-        }
-    }
+    let preview: PendingPreview = service()
+        .map_err(command_error)?
+        .preview_random_guid()
+        .map_err(command_error)?;
+    Ok(PreviewGuidResponse {
+        success: true,
+        preview_id: preview.preview_id,
+        guid: preview.guid,
+        expires_at: preview.expires_at,
+    })
 }
 
 #[tauri::command]
 fn generate_random_guid_command(
+    preview_id: String,
     description: Option<String>,
-    preview_guid: Option<String>,
-) -> Result<GenerateRandomGuidResponse, String> {
-    info!("生成随机机器码");
-
-    // 限制描述长度
-    let description = description.map(|d| {
-        if d.len() > MAX_DESCRIPTION_LENGTH {
-            d.chars().take(MAX_DESCRIPTION_LENGTH).collect()
-        } else {
-            d
-        }
-    });
-
-    // 服务端二次验证权限
-    let perm_check = check_admin_permissions();
-    if !perm_check.has_permission {
-        warn!("权限不足，拒绝生成操作");
-        return Ok(GenerateRandomGuidResponse {
-            success: false,
-            previous_guid: String::new(),
-            new_guid: String::new(),
-            pre_backup: None,
-            post_backup: None,
-            message: String::new(),
-            error: Some("权限不足，需要管理员权限".to_string()),
-        });
-    }
-
-    // 如果提供了预览 GUID，直接使用预览值进行替换，确保一致性
-    if let Some(guid) = preview_guid {
-        match write_machine_guid(&guid, description) {
-            Ok(WriteResult {
-                previous_guid,
-                new_guid: current_guid,
-                pre_backup,
-                post_backup,
-            }) => Ok(GenerateRandomGuidResponse {
-                success: true,
-                previous_guid,
-                new_guid: current_guid.clone(),
-                pre_backup,
-                post_backup,
-                message: format!("成功生成并替换 MachineGuid: {}", current_guid),
-                error: None,
-            }),
-            Err(e) => {
-                warn!("使用预览 GUID 替换失败: {}", e);
-                Ok(GenerateRandomGuidResponse {
-                    success: false,
-                    previous_guid: String::new(),
-                    new_guid: String::new(),
-                    pre_backup: None,
-                    post_backup: None,
-                    message: String::new(),
-                    error: Some(sanitize_error_for_user(&e)),
-                })
-            }
-        }
-    } else {
-        // 如果没有提供预览 GUID，则生成新的 GUID
-        match generate_random_machine_guid(description) {
-            Ok(WriteResult {
-                previous_guid,
-                new_guid: current_guid,
-                pre_backup,
-                post_backup,
-            }) => Ok(GenerateRandomGuidResponse {
-                success: true,
-                previous_guid,
-                new_guid: current_guid.clone(),
-                pre_backup,
-                post_backup,
-                message: format!("成功生成并替换 MachineGuid: {}", current_guid),
-                error: None,
-            }),
-            Err(e) => {
-                warn!("生成随机机器码失败: {}", e);
-                Ok(GenerateRandomGuidResponse {
-                    success: false,
-                    previous_guid: String::new(),
-                    new_guid: String::new(),
-                    pre_backup: None,
-                    post_backup: None,
-                    message: String::new(),
-                    error: Some(sanitize_error_for_user(&e)),
-                })
-            }
-        }
-    }
+) -> Result<TransactionOutcome, String> {
+    info!("提交已预览的随机 GUID");
+    service()
+        .map_err(command_error)?
+        .generate_from_preview(&preview_id, description)
+        .map_err(command_error)
 }
 
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! This is MachineID-Manage v2.0.", name)
+fn restore_backup_by_id_command(id: String) -> Result<TransactionOutcome, String> {
+    info!("恢复备份: {}", id);
+    service()
+        .map_err(command_error)?
+        .restore_backup(&id)
+        .map_err(command_error)
 }
 
-/// 获取应用程序版本号
-/// 从 Cargo.toml 中读取版本信息
-#[tauri::command]
-fn get_app_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
-}
-
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PermissionCheckResponse {
     success: bool,
     has_permission: bool,
@@ -546,7 +239,6 @@ fn check_permission_command() -> Result<PermissionCheckResponse, String> {
         "权限检查: has_permission={}, method={}, check_success={}",
         result.has_permission, result.method, result.check_success
     );
-
     Ok(PermissionCheckResponse {
         success: result.check_success,
         has_permission: result.has_permission,
@@ -557,33 +249,8 @@ fn check_permission_command() -> Result<PermissionCheckResponse, String> {
     })
 }
 
-#[tauri::command]
-fn test_write_access_command() -> Result<PermissionCheckResponse, String> {
-    match test_registry_write_access() {
-        Ok(_) => Ok(PermissionCheckResponse {
-            success: true,
-            has_permission: true,
-            method: "registry_write".to_string(),
-            error_type: None,
-            error_message: None,
-            debug_info: None,
-        }),
-        Err(e) => {
-            let error_str = e.to_string();
-            let has_permission = !error_str.contains("权限不足");
-            Ok(PermissionCheckResponse {
-                success: false,
-                has_permission,
-                method: "registry_write".to_string(),
-                error_type: Some("registry_error".to_string()),
-                error_message: Some(error_str),
-                debug_info: None,
-            })
-        }
-    }
-}
-
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RestartAsAdminResponse {
     success: bool,
     message: String,
@@ -594,23 +261,19 @@ struct RestartAsAdminResponse {
 #[tauri::command]
 fn restart_as_admin_command() -> Result<RestartAsAdminResponse, String> {
     info!("收到以管理员权限重启请求");
-
     match request_elevation() {
         Ok(RestartResult {
             success,
             message,
             platform,
-        }) => {
-            info!("重启请求成功: {}", message);
-            Ok(RestartAsAdminResponse {
-                success,
-                message,
-                platform,
-                error: None,
-            })
-        }
-        Err(e) => {
-            let error_msg = e.to_string();
+        }) => Ok(RestartAsAdminResponse {
+            success,
+            message,
+            platform,
+            error: None,
+        }),
+        Err(error) => {
+            let error_msg = error.to_string();
             error!("重启请求失败: {}", error_msg);
             Ok(RestartAsAdminResponse {
                 success: false,
@@ -622,7 +285,8 @@ fn restart_as_admin_command() -> Result<RestartAsAdminResponse, String> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RestartStateResponse {
     was_restarted: bool,
     timestamp: Option<u64>,
@@ -632,20 +296,17 @@ struct RestartStateResponse {
 #[tauri::command]
 fn check_restart_state_command() -> Result<RestartStateResponse, String> {
     match check_restart_state() {
-        Some(state) => {
-            info!("检测到程序是从重启状态恢复");
-            Ok(RestartStateResponse {
-                was_restarted: state
-                    .get("was_restarted")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-                timestamp: state.get("timestamp").and_then(|v| v.as_u64()),
-                platform: state
-                    .get("platform")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-            })
-        }
+        Some(state) => Ok(RestartStateResponse {
+            was_restarted: state
+                .get("was_restarted")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+            timestamp: state.get("timestamp").and_then(|value| value.as_u64()),
+            platform: state
+                .get("platform")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
+        }),
         None => Ok(RestartStateResponse {
             was_restarted: false,
             timestamp: None,
@@ -654,111 +315,173 @@ fn check_restart_state_command() -> Result<RestartStateResponse, String> {
     }
 }
 
-#[cfg(test)]
-#[allow(clippy::items_after_test_module)]
-mod tests {
-    use super::*;
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
 
-    #[test]
-    fn test_sanitize_error_for_user() {
-        // 测试权限错误
-        let perm_error = BackupError::InsufficientPermissions;
-        assert_eq!(
-            sanitize_error_for_user(&perm_error),
-            "权限不足，需要管理员权限才能执行此操作"
-        );
-
-        // 测试无效 GUID 错误
-        let guid_error = BackupError::InvalidGuidFormat("test".to_string());
-        assert_eq!(
-            sanitize_error_for_user(&guid_error),
-            "GUID 格式无效，请检查输入"
-        );
-
-        // 测试未找到错误
-        let not_found_error = BackupError::NotFound;
-        assert_eq!(
-            sanitize_error_for_user(&not_found_error),
-            "未找到 MachineGuid，系统可能尚未初始化"
-        );
-
-        // 测试备份不存在错误
-        let backup_error = BackupError::BackupNotFound("123".to_string());
-        assert_eq!(sanitize_error_for_user(&backup_error), "指定的备份不存在");
-
-        // 测试不支持的系统错误
-        let unsupported_error = BackupError::UnsupportedPlatform;
-        assert_eq!(
-            sanitize_error_for_user(&unsupported_error),
-            "当前操作系统不支持此功能"
-        );
+#[tauri::command]
+fn get_recovery_status_command() -> Result<Option<RecoveryReport>, String> {
+    let app = service().map_err(command_error)?;
+    if let Some(report) = app.recover_pending().map_err(command_error)? {
+        return Ok(Some(report));
     }
+    app.read_recovery_report().map_err(command_error)
+}
 
-    #[test]
-    fn test_guid_length_validation() {
-        // 测试 GUID 长度常量
-        assert_eq!(GUID_LENGTH, 36);
+#[tauri::command]
+fn acknowledge_recovery_command() -> Result<ActionResponse, String> {
+    service()
+        .map_err(command_error)?
+        .acknowledge_recovery()
+        .map_err(command_error)?;
+    Ok(ActionResponse { success: true })
+}
 
-        // 测试有效 GUID 长度
-        let valid_guid = "550E8400-E29B-41D4-A716-446655440000";
-        assert_eq!(valid_guid.len(), GUID_LENGTH);
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResponse {
+    success: bool,
+    path: String,
+    count: usize,
+    sha256: String,
+}
 
-        // 测试无效 GUID 长度
-        let short_guid = "550E8400-E29B-41D4-A716";
-        assert_ne!(short_guid.len(), GUID_LENGTH);
+#[tauri::command]
+fn export_backups_command(path: String) -> Result<ExportResponse, String> {
+    let ExportResult {
+        path,
+        count,
+        sha256,
+    } = service()
+        .map_err(command_error)?
+        .export_backups(Path::new(&path))
+        .map_err(command_error)?;
+    Ok(ExportResponse {
+        success: true,
+        path,
+        count,
+        sha256,
+    })
+}
 
-        let long_guid = "550E8400-E29B-41D4-A716-4466554400000";
-        assert_ne!(long_guid.len(), GUID_LENGTH);
-    }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportResponse {
+    success: bool,
+    path: String,
+    imported: usize,
+    skipped: usize,
+}
 
-    #[test]
-    fn test_description_length_limit() {
-        // 测试描述长度限制
-        let long_description = "a".repeat(MAX_DESCRIPTION_LENGTH + 100);
-        let truncated: String = long_description
-            .chars()
-            .take(MAX_DESCRIPTION_LENGTH)
-            .collect();
-        assert_eq!(truncated.len(), MAX_DESCRIPTION_LENGTH);
+#[tauri::command]
+fn import_backups_command(path: String) -> Result<ImportResponse, String> {
+    let ImportResult {
+        path,
+        imported,
+        skipped,
+    } = service()
+        .map_err(command_error)?
+        .import_backups(Path::new(&path))
+        .map_err(command_error)?;
+    Ok(ImportResponse {
+        success: true,
+        path,
+        imported,
+        skipped,
+    })
+}
+
+fn run_cli_restore(record_id: &str) -> i32 {
+    match service().and_then(|app| app.restore_backup(record_id)) {
+        Ok(outcome) => {
+            println!("status: {:?}", outcome.status);
+            println!("message: {}", outcome.message);
+            if outcome.success && outcome.status == TransactionStatus::Committed {
+                0
+            } else {
+                2
+            }
+        }
+        Err(error) => {
+            eprintln!("恢复失败: {}", error);
+            1
+        }
     }
 }
 
 fn main() {
-    // 初始化日志
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    info!("MachineID-Manage v2.0 启动");
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--restore") {
+        let Some(record_id) = args.get(2) else {
+            eprintln!("用法: MachineID-Manage --restore <backup-record-id>");
+            std::process::exit(64);
+        };
+        let code = run_cli_restore(record_id);
+        std::process::exit(code);
+    }
 
-    // 检查是否是重启后的状态
+    info!("MachineID-Manage v{} 启动", env!("CARGO_PKG_VERSION"));
     if let Some(state) = check_restart_state() {
-        info!("程序是从权限提升重启后启动的: {:?}", state);
+        info!("检测到上一次提权重启状态: {:?}", state);
+    }
+    if let Err(error) = service().and_then(|app| app.recover_pending()) {
+        warn!("启动恢复检查失败: {}", error);
+    } else if let Ok(Some(report)) = service().and_then(|app| app.read_recovery_report()) {
+        if report.status == TransactionStatus::Inconsistent {
+            warn!("发现未解决的不一致操作: {}", report.message);
+        }
     }
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             read_machine_id,
             backup_machine_guid,
             list_backups,
             delete_backup_by_id,
             clear_all_backups,
-            get_backup_count,
+            update_backup_description_command,
             write_machine_guid_command,
+            preview_random_guid_command,
             generate_random_guid_command,
             restore_backup_by_id_command,
             check_permission_command,
-            test_write_access_command,
             restart_as_admin_command,
             check_restart_state_command,
             get_app_version,
-            preview_random_guid_command,
-            update_backup_description_command
+            get_recovery_status_command,
+            acknowledge_recovery_command,
+            export_backups_command,
+            import_backups_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_errors_do_not_leak_internal_paths() {
+        let error = BackupError::StorageError("C:\\secret\\file: denied".into());
+        let message = sanitize_error_for_user(&error);
+        assert!(!message.contains("secret"));
+        assert!(message.contains("存储操作失败"));
+    }
+
+    #[test]
+    fn unsupported_original_has_explicit_message() {
+        let error = BackupError::UnsupportedOriginal("binary".into());
+        assert_eq!(
+            sanitize_error_for_user(&error),
+            "当前 MachineGuid 不是标准 REG_SZ 格式，无法安全替换"
+        );
+    }
 }

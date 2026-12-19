@@ -13,7 +13,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-2-blue.svg)](https://tauri.app/)
 [![Vue](https://img.shields.io/badge/Vue-3-4FC08D.svg)](https://vuejs.org/)
 [![Windows](https://img.shields.io/badge/Windows-10/11-blue.svg)]()
-[![Release](https://img.shields.io/github/v/release/luxiaosen8/MachineID-Manage)](https://github.com/luxiaosen8/MachineID-Manage/releases)
+[![Release](https://img.shields.io/github/v/release/luxiaosen1995/MachineID-Manage)](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 
 </div>
 
@@ -36,16 +36,36 @@ MachineID-Manage is a Windows machine code management tool built with **Rust + T
 
 ---
 
+## Transaction Safety
+
+MachineID-Manage treats `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` as a transaction, not a single overwrite.
+
+- **Verified raw snapshot before every write.** The original value type and exact registry bytes are saved in `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`. The write is aborted if the snapshot cannot be saved and verified by SHA-256.
+- **Journaled replacement.** `Prepared → WriteAttempted → Committed` covers the operation. A failed readback rolls back to the exact original raw value; an unconfirmed rollback is reported as `inconsistent`, never as an ordinary failure.
+- **Accurate outcomes.** `committed`, `rolledBack`, `inconsistent`, and `interrupted` are distinct. Post-write history cleanup can never turn a confirmed registry write into a failure. A fresh preimage is taken for every operation, even when that GUID was previously backed up.
+- **Backend-only random generation.** UUID v4 values come from the Rust `OsRng`; the preview is stored server-side with a five-minute expiry and single-use ID. The frontend never falls back to generating its own target.
+- **Crash recovery.** If the app stops mid-operation, the next start compares the journal with the original, target, and current value. Unknown states lock further writes and show the backup ID instead of guessing.
+- **Portable storage is opt-in.** Normal installs keep data in the per-user `%LOCALAPPDATA%` directory. A portable build uses the adjacent `.data` directory only when `portable.mode` exists beside the executable.
+- **Independent recovery and export.** Backups can be exported/imported with per-record integrity checks. The same Rust core is available from the command line: `machineid-manage.exe --restore <backup-record-id>`.
+
+### Scope of “lossless restore”
+
+This tool can restore the exact `MachineGuid` value, value type, and registry view that it backed up. It cannot restore Windows activation, third-party licenses, cached application device fingerprints, server-side device bindings, or enterprise policies. Changing `MachineGuid` is not a routine Microsoft-supported operation; review your software licenses and take an independent system backup before changing it.
+
+All default Rust tests use an in-memory registry. Real registry writes are only for an explicitly authorized Windows test environment and are never part of `cargo test`.
+
+---
+
 ## Downloads
 
 ### Latest Version (v2.2.0)
 
 | Platform | Installer | Portable |
 |----------|-----------|----------|
-| Windows x64 | [MachineID-Manage_2.2.0_x64-setup.exe](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) | [MachineID-Manage_2.2.0_windows_portable.zip](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) |
-| Windows MSI | [MachineID-Manage_2.2.0_x64_en-US.msi](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) | - |
+| Windows x64 | [MachineID-Manage_2.2.0_x64-setup.exe](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) | [MachineID-Manage_2.2.0_windows_portable.zip](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) |
+| Windows MSI | [MachineID-Manage_2.2.0_x64_en-US.msi](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) | - |
 
-> **Note**: All downloads are available on the [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases) page.
+> **Note**: All downloads are available on the [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases) page.
 
 ---
 
@@ -97,21 +117,21 @@ MachineID-Manage is a Windows machine code management tool built with **Rust + T
 ### Installation
 
 #### Method 1: Installer (Recommended)
-1. Download the latest `.msi` or `.exe` installer from [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases)
+1. Download the latest `.msi` or `.exe` installer from [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 2. Run the installer and follow the wizard
 3. Launch MachineID-Manage from the Start menu
 
 #### Method 2: Portable (No Installation)
-1. Download `MachineID-Manage_*_windows_portable.zip` from [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases)
+1. Download `MachineID-Manage_*_windows_portable.zip` from [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 2. Extract the ZIP file to your desired location
 3. Run `machineid-manage.exe` directly
 
-> **Note**: Portable version stores data in the `.data` folder within the application directory.
+> **Note**: A portable package contains the explicit `portable.mode` marker and stores data in its adjacent `.data` folder. A normal installer stores backups under `%LOCALAPPDATA%\MachineID-Manage\data` and does not write into the program directory.
 
 #### Method 3: Build from Source
 ```bash
 # Clone the repository
-git clone https://github.com/luxiaosen8/MachineID-Manage.git
+git clone https://github.com/luxiaosen1995/MachineID-Manage.git
 cd MachineID-Manage
 
 # Install dependencies
@@ -288,9 +308,9 @@ This project is open-sourced under the MIT License. See the [LICENSE](LICENSE) f
 
 ## Contact
 
-- **GitHub**: [https://github.com/luxiaosen8/MachineID-Manage](https://github.com/luxiaosen8/MachineID-Manage)
-- **Issues**: [https://github.com/luxiaosen8/MachineID-Manage/issues](https://github.com/luxiaosen8/MachineID-Manage/issues)
-- **Releases**: [https://github.com/luxiaosen8/MachineID-Manage/releases](https://github.com/luxiaosen8/MachineID-Manage/releases)
+- **GitHub**: [https://github.com/luxiaosen1995/MachineID-Manage](https://github.com/luxiaosen1995/MachineID-Manage)
+- **Issues**: [https://github.com/luxiaosen1995/MachineID-Manage/issues](https://github.com/luxiaosen1995/MachineID-Manage/issues)
+- **Releases**: [https://github.com/luxiaosen1995/MachineID-Manage/releases](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 
 ---
 

@@ -1,52 +1,79 @@
 /**
- * MachineID-Manage 类型定义
+ * 前端与 Rust 事务核心共享的协议类型。
+ * 所有 Tauri 返回值均为 camelCase；测试夹具直接取自 Rust 序列化结果。
  */
 
-// 弹窗类型
 export type AlertType = 'info' | 'success' | 'error' | 'warning' | 'permission';
 export type ConfirmType = 'confirm' | 'delete' | 'restore' | 'permission' | 'restart' | 'warning';
 
-// 机器码信息
 export interface MachineIdInfo {
   guid: string;
   source: string;
 }
 
-// 备份项
-export interface BackupItem {
+export type BackupReason = 'manual' | 'preReplace' | 'postReplace' | 'preRestore' | 'postRestore';
+
+export interface BackupRecord {
   id: string;
+  operationId: string;
   guid: string;
   source: string;
   timestamp: number;
+  reason: BackupReason;
+  registryPath: string;
+  registryView: string;
+  valueType: number;
+  rawDataHex: string;
+  sha256: string;
+  appVersion: string;
+}
+
+export interface BackupItem extends BackupRecord {
   description?: string;
+  valid: boolean;
+  error?: string;
+  restorable: boolean;
+  equalsCurrent: boolean;
   formattedDate?: string;
 }
 
-// 操作结果
+export type TransactionStatus = 'committed' | 'rolledBack' | 'inconsistent' | 'interrupted';
+
+export interface TransactionOutcome {
+  success: boolean;
+  status: TransactionStatus;
+  previousGuid: string;
+  newGuid: string;
+  currentGuid?: string | null;
+  preBackup?: BackupItem;
+  postBackup?: BackupItem;
+  warnings: string[];
+  message: string;
+}
+
+export interface RecoveryReport {
+  operationId: string;
+  kind: 'replace' | 'generate' | 'restore';
+  status: TransactionStatus;
+  wasInterrupted: boolean;
+  originalGuid: string;
+  targetGuid: string;
+  currentGuid?: string | null;
+  currentRawDataHex?: string | null;
+  backupId: string;
+  message: string;
+  reportedAt: number;
+}
+
 export interface OperationResult<T = void> {
   success: boolean;
   data?: T;
   error?: string;
   message?: string;
+  status?: TransactionStatus;
+  warnings?: string[];
 }
 
-// 写入结果
-export interface WriteResult {
-  previousGuid: string;
-  newGuid: string;
-  preBackup?: BackupItem;
-  postBackup?: BackupItem;
-}
-
-// 恢复结果
-export interface RestoreResult {
-  previousGuid: string;
-  restoredGuid: string;
-  preBackup?: BackupItem;
-  restoredFrom: BackupItem;
-}
-
-// 权限检查结果
 export interface PermissionCheckResult {
   hasPermission: boolean;
   checkSuccess: boolean;
@@ -56,17 +83,6 @@ export interface PermissionCheckResult {
   debugInfo: string | null;
 }
 
-// 应用状态
-export type AppStatus = 'idle' | 'loading' | 'success' | 'error';
-
-// 状态消息
-export interface StatusMessage {
-  type: 'info' | 'success' | 'warning' | 'error';
-  message: string;
-  timestamp: number;
-}
-
-// 对话框配置
 export interface DialogConfig {
   title: string;
   message: string;
@@ -76,13 +92,16 @@ export interface DialogConfig {
   type?: AlertType | ConfirmType;
 }
 
-// 生成选项
-export interface GenerateOptions {
-  description?: string;
+export interface ExportResult {
+  success: boolean;
+  path: string;
+  count: number;
+  sha256: string;
 }
 
-// 替换选项
-export interface ReplaceOptions {
-  guid: string;
-  description?: string;
+export interface ImportResult {
+  success: boolean;
+  path: string;
+  imported: number;
+  skipped: number;
 }

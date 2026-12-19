@@ -7,7 +7,7 @@ version = "2.2.0"
 edition = "2021"
 authors = ["MachineID-Manage Contributors"]
 description = "A machine code manager for Windows systems"
-repository = "https://github.com/luxiaosen8/MachineID-Manage"
+repository = "https://github.com/luxiaosen1995/MachineID-Manage"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]

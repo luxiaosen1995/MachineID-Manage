@@ -9,11 +9,19 @@ export default defineConfig({
     environment: 'happy-dom',
     include: ['tests/**/*.{test,spec}.{js,ts}', 'src/**/*.{test,spec}.{js,ts}'],
     coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,vue}'],
       reporter: ['text', 'json', 'html'],
       exclude: [
         'node_modules/',
         'src/**/*.d.ts',
+        'src/main.ts',
+        'src/types/**',
+        'src/stores/index.ts',
         'tests/',
+        'e2e/',
+        'dist/',
+        'src-tauri/',
         '**/*.config.*',
         '**/target/**',
       ],
@@ -39,13 +47,6 @@ export default defineConfig({
       '@utils': resolve(__dirname, 'src/utils'),
       '@types': resolve(__dirname, 'src/types'),
       '@assets': resolve(__dirname, 'src/assets'),
-      // DDD 架构路径别名
-      '@domains': resolve(__dirname, 'src/domains'),
-      '@application': resolve(__dirname, 'src/application'),
-      '@infrastructure': resolve(__dirname, 'src/infrastructure'),
-      '@presentation': resolve(__dirname, 'src/presentation'),
-      // 测试路径别名
-      '@tests': resolve(__dirname, 'tests'),
     },
   },
 });

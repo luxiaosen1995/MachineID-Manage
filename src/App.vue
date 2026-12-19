@@ -33,6 +33,7 @@
 import { onMounted } from 'vue';
 import { useMachineIdStore } from '@stores/machineId';
 import { useBackupStore } from '@stores/backup';
+import { useDialogStore } from '@stores/dialog';
 import AppHeader from '@components/layout/AppHeader.vue';
 import AppFooter from '@components/layout/AppFooter.vue';
 import CurrentMachineId from '@components/features/CurrentMachineId.vue';
@@ -46,6 +47,7 @@ import AlertDialog from '@components/ui/AlertDialog.vue';
 
 const machineIdStore = useMachineIdStore();
 const backupStore = useBackupStore();
+const dialogStore = useDialogStore();
 
 onMounted(async () => {
   // 屏蔽浏览器右键菜单，使应用更像原生应用
@@ -63,5 +65,34 @@ onMounted(async () => {
 
   await machineIdStore.initialize();
   await backupStore.loadBackups();
+
+  const recovery = machineIdStore.recoveryReport;
+  if (recovery) {
+    const detail = [
+      recovery.message,
+      `原机器码：${recovery.originalGuid}`,
+      `目标机器码：${recovery.targetGuid}`,
+      `当前机器码：${recovery.currentGuid || '无法读取或非标准格式'}`,
+      `写前备份 ID：${recovery.backupId}`,
+    ].join('\n');
+
+    if (recovery.status === 'inconsistent' || recovery.status === 'interrupted') {
+      await dialogStore.showError(
+        '检测到未完成的机器码操作',
+        `${detail}\n\n已锁定新的写入操作。请根据备份 ID 使用独立恢复入口：MachineID-Manage.exe --restore ${recovery.backupId}`
+      );
+    } else if (recovery.status === 'committed') {
+      await dialogStore.showWarning(
+        '上次操作已恢复为已提交',
+        `${detail}\n\n上一次写入已被读回确认，已补齐操作状态和历史记录。`
+      );
+    } else {
+      await dialogStore.showWarning(
+        '上次操作已确认回滚',
+        `${detail}\n\n读回确认原机器码仍在，未留下未知状态。`
+      );
+    }
+    await machineIdStore.acknowledgeRecovery();
+  }
 });
 </script>

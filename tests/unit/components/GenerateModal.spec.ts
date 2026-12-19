@@ -1,60 +1,85 @@
-/**
- * GenerateModal 组件单元测试
- * TDD 实践：测试驱动开发
- */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
-import { setActivePinia, createPinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import GenerateModal from '@components/modals/GenerateModal.vue';
+import { useDialogStore } from '@stores/dialog';
+import { useMachineIdStore } from '@stores/machineId';
 
-// Mock 依赖
-vi.mock('lucide-vue-next', () => ({
-  X: { render: () => null },
-  AlertTriangle: { render: () => null },
-  RefreshCw: { render: () => null },
-  Sparkles: { render: () => null },
-}));
+const A = '550E8400-E29B-41D4-A716-446655440000';
+const B = '12345678-1234-4234-8234-123456789012';
 
-vi.mock('@utils', () => ({
-  cn: (...args: unknown[]) => args.filter(Boolean).join(' '),
-  generateGuid: () => '550E8400-E29B-41D4-A716-446655440000',
-}));
+function mountModal() {
+  const dialog = useDialogStore();
+  return {
+    dialog,
+    wrapper: mount(GenerateModal, { global: { stubs: { Teleport: true } } }),
+  };
+}
 
-describe('GenerateModal Component', () => {
+describe('GenerateModal uses backend preview only', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
+  afterEach(() => vi.restoreAllMocks());
 
-  describe('渲染', () => {
-    it('应正确渲染模态框结构', () => {
-      const wrapper = mount(GenerateModal, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading"><slot /></button>',
-            },
-            Teleport: {
-              template: '<div><slot /></div>',
-            },
-          },
-        },
-      });
-
-      // 检查模态框基本结构 - 使用更通用的选择器
-      expect(wrapper.find('.bg-slate-800').exists() || wrapper.find('div').exists()).toBe(true);
+  it('displays backend-issued GUID and submits only its previewId', async () => {
+    const dialog = useDialogStore();
+    const machine = useMachineIdStore();
+    machine.currentGuid = A;
+    const preview = vi.spyOn(machine, 'previewRandomGuid').mockResolvedValue({
+      success: true,
+      data: { previewId: 'preview_server_1', guid: B, expiresAt: 1799999999999 },
     });
+    vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
+    const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    const generate = vi.spyOn(machine, 'generateRandomMachineId').mockResolvedValue({
+      success: true,
+      message: '已生成',
+      status: 'committed',
+      warnings: [],
+    });
+    const { dialog: modalDialog, wrapper } = mountModal();
+    modalDialog.generateModalVisible = true;
+    await wrapper.vm.$nextTick();
+    await flushPromises();
+
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain(B);
+    const confirm = wrapper.findAll('button').find((button) => button.text().includes('确认替换'))!;
+    expect(confirm.attributes('disabled')).toBeUndefined();
+
+    await wrapper.find('input[placeholder="随机生成的新机器码"]').setValue('为测试生成');
+    await confirm.trigger('click');
+    await flushPromises();
+
+    expect(generate).toHaveBeenCalledWith('为测试生成', 'preview_server_1');
+    expect(dialog.showConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(A),
+      })
+    );
+    expect(showSuccess).toHaveBeenCalledWith('生成成功', '已生成');
   });
 
-  describe('GUID 生成', () => {
-    it('应生成有效的 GUID 格式', () => {
-      const { generateGuid } = vi.mocked({ generateGuid: () => '550E8400-E29B-41D4-A716-446655440000' });
-      const guid = generateGuid();
-
-      const guidPattern = /^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/;
-      expect(guidPattern.test(guid)).toBe(true);
+  it('shows preview failure and never fabricates or writes a frontend GUID', async () => {
+    const dialog = useDialogStore();
+    const machine = useMachineIdStore();
+    vi.spyOn(machine, 'previewRandomGuid').mockResolvedValue({
+      success: false,
+      error: '后端 CSPRNG 不可用',
     });
+    const generate = vi.spyOn(machine, 'generateRandomMachineId');
+    const { dialog: modalDialog, wrapper } = mountModal();
+    modalDialog.generateModalVisible = true;
+    await wrapper.vm.$nextTick();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('后端 CSPRNG 不可用');
+    expect(wrapper.text()).not.toContain(B);
+    const confirm = wrapper.findAll('button').find((button) => button.text().includes('确认替换'))!;
+    expect(confirm.attributes('disabled')).toBeDefined();
+    expect(generate).not.toHaveBeenCalled();
+    expect(dialog.generateModalVisible).toBe(true);
   });
 });

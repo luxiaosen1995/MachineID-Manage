@@ -295,9 +295,7 @@ pub fn request_elevation() -> Result<RestartResult, BackupError> {
         warn!("保存重启状态失败: {}", e);
     }
 
-    Err(BackupError::UnsupportedPlatform(
-        "请使用 sudo 重新启动应用程序".to_string(),
-    ))
+    Err(BackupError::UnsupportedPlatform)
 }
 
 #[cfg(target_os = "linux")]
@@ -309,31 +307,19 @@ pub fn request_elevation() -> Result<RestartResult, BackupError> {
         warn!("保存重启状态失败: {}", e);
     }
 
-    Err(BackupError::UnsupportedPlatform(
-        "请使用 sudo 或 pkexec 重新启动应用程序".to_string(),
-    ))
+    Err(BackupError::UnsupportedPlatform)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn request_elevation() -> Result<RestartResult, BackupError> {
     warn!("在不支持的操作系统上申请权限提升");
-    Err(BackupError::UnsupportedPlatform(
-        "不支持的操作系统".to_string(),
-    ))
+    Err(BackupError::UnsupportedPlatform)
 }
 
-/// 获取应用程序数据目录
-/// 使用程序所在目录下的 .data 文件夹存储数据
+/// 与机器码备份共用同一个每用户数据目录（便携模式由显式标记选择）。
 #[cfg(windows)]
-fn get_app_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let exe_path = std::env::current_exe()?;
-    let exe_dir = exe_path
-        .parent()
-        .ok_or("无法获取程序目录")?;
-
-    let mut path = exe_dir.to_path_buf();
-    path.push(".data");
-    Ok(path)
+fn get_app_data_dir() -> Result<PathBuf, BackupError> {
+    crate::storage::default_data_root()
 }
 
 /// 保存重启状态，以便重启后恢复
@@ -416,11 +402,7 @@ pub fn check_restart_state() -> Option<serde_json::Value> {
 #[allow(dead_code)]
 pub fn clear_restart_state() -> Result<(), Box<dyn std::error::Error>> {
     use std::fs;
-    use std::path::PathBuf;
-
-    let app_data = std::env::var("APPDATA")?;
-    let mut state_path = PathBuf::from(app_data);
-    state_path.push("MachineID-Manage");
+    let mut state_path = get_app_data_dir()?;
     state_path.push("restart_state.json");
 
     if state_path.exists() {
@@ -458,37 +440,6 @@ mod tests {
         assert_eq!(result.error_type, Some("test_error".to_string()));
         assert_eq!(result.error_message, Some("test message".to_string()));
         assert_eq!(result.debug_info, Some("debug".to_string()));
-    }
-
-    #[test]
-    fn test_check_admin_permissions() {
-        let result = check_admin_permissions();
-        // 检查结果是否有效
-        assert!(result.check_success || result.error_type.is_some());
-
-        // 如果检查成功，has_permission 应该是 true 或 false
-        if result.check_success {
-            // 在测试环境中，权限状态取决于测试运行方式
-            println!(
-                "权限检查结果: has_permission={}, method={}",
-                result.has_permission, result.method
-            );
-        } else {
-            println!(
-                "权限检查失败: error_type={:?}, error_message={:?}",
-                result.error_type, result.error_message
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn test_registry_write_permission() {
-        let result = check_registry_write_permission();
-        println!("注册表权限检查结果: {:?}", result);
-
-        // 检查应该成功执行（无论是否有权限）
-        assert!(result.check_success || result.error_type.is_some());
     }
 
     #[cfg(target_os = "macos")]

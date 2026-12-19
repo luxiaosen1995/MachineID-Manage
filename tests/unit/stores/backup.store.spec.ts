@@ -1,404 +1,181 @@
-/**
- * Backup Store 单元测试
- * TDD 实践：测试驱动开发
- */
-
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { setActivePinia, createPinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import { useBackupStore } from '@stores/backup';
+import type { BackupItem, TransactionOutcome } from '@types';
 
-// Mock Tauri API
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(),
-}));
-
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 import { invoke } from '@tauri-apps/api/core';
-
 const mockedInvoke = vi.mocked(invoke);
 
-describe('Backup Store', () => {
+const A = '550E8400-E29B-41D4-A716-446655440000';
+const B = '12345678-1234-4234-8234-123456789012';
+
+function backup(overrides: Partial<BackupItem> = {}): BackupItem {
+  return {
+    id: 'op_pre',
+    operationId: 'op',
+    guid: A,
+    source: 'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+    timestamp: 1700000000,
+    reason: 'preReplace',
+    registryPath: 'SOFTWARE\\Microsoft\\Cryptography',
+    registryView: 'registry64',
+    valueType: 1,
+    rawDataHex: '00',
+    sha256: 'abc',
+    appVersion: '2.2.0',
+    description: '写入前自动备份',
+    valid: true,
+    restorable: true,
+    equalsCurrent: false,
+    ...overrides,
+  };
+}
+
+function outcome(overrides: Partial<TransactionOutcome> = {}): TransactionOutcome {
+  return {
+    success: true,
+    status: 'committed',
+    previousGuid: A,
+    newGuid: B,
+    currentGuid: B,
+    preBackup: backup(),
+    postBackup: backup({ id: 'op_post', guid: B, reason: 'postReplace', equalsCurrent: true }),
+    warnings: [],
+    message: '恢复成功',
+    ...overrides,
+  };
+}
+
+describe('Backup store', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
+  afterEach(() => vi.restoreAllMocks());
 
-  afterEach(() => {
-    vi.restoreAllMocks();
+  it('loads verified items including valid/restorable/equalsCurrent metadata', async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      success: true,
+      backups: [backup({ equalsCurrent: true })],
+      count: 1,
+    });
+    const store = useBackupStore();
+    const result = await store.loadBackups();
+    expect(result.success).toBe(true);
+    expect(store.backupCount).toBe(1);
+    expect(store.backups[0].valid).toBe(true);
+    expect(store.backups[0].equalsCurrent).toBe(true);
+    expect(store.formattedBackups[0].formattedDate).toMatch(/^2023-11-15/);
   });
 
-  describe('初始状态', () => {
-    it('应有正确的初始状态', () => {
-      const store = useBackupStore();
-
-      expect(store.backups).toEqual([]);
-      expect(store.isLoading).toBe(false);
-      expect(store.error).toBeNull();
-      expect(store.selectedBackupId).toBeNull();
-      expect(store.backupCount).toBe(0);
-      expect(store.hasBackups).toBe(false);
+  it('creates a new snapshot every time and never passes a force flag', async () => {
+    mockedInvoke.mockResolvedValueOnce({ success: true, backup: backup() });
+    const store = useBackupStore();
+    const result = await store.createBackup('手动备份');
+    expect(result.success).toBe(true);
+    expect(mockedInvoke).toHaveBeenCalledWith('backup_machine_guid', {
+      description: '手动备份',
     });
+    expect(mockedInvoke.mock.calls[0][1]).not.toHaveProperty('force');
+    expect(store.backupCount).toBe(1);
   });
 
-  describe('loadBackups - 加载备份列表', () => {
-    it('应成功加载备份列表', async () => {
-      const mockBackups = [
-        {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000,
-          description: '手动备份',
-        },
-      ];
-
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backups: mockBackups,
-        count: 1,
-      });
-
-      const store = useBackupStore();
-      const result = await store.loadBackups();
-
-      expect(result.success).toBe(true);
-      expect(store.backups).toEqual(mockBackups);
-      expect(store.backupCount).toBe(1);
-      expect(store.hasBackups).toBe(true);
-      expect(store.isLoading).toBe(false);
+  it('restore accepts real camelCase Rust outcome and reloads list', async () => {
+    mockedInvoke.mockResolvedValueOnce(outcome());
+    mockedInvoke.mockResolvedValueOnce({ success: true, backups: [], count: 0 });
+    const store = useBackupStore();
+    const result = await store.restoreBackup('op_pre');
+    expect(result.success).toBe(true);
+    expect(result.status).toBe('committed');
+    expect(result.data?.previousGuid).toBe(A);
+    expect(result.data?.newGuid).toBe(B);
+    expect(mockedInvoke).toHaveBeenNthCalledWith(1, 'restore_backup_by_id_command', {
+      id: 'op_pre',
     });
-
-    it('应处理加载失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '加载失败',
-      });
-
-      const store = useBackupStore();
-      const result = await store.loadBackups();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('加载失败');
-      expect(store.error).toBe('加载失败');
-      expect(store.isLoading).toBe(false);
-    });
-
-    it('应处理异常情况', async () => {
-      mockedInvoke.mockRejectedValueOnce(new Error('网络错误'));
-
-      const store = useBackupStore();
-      const result = await store.loadBackups();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('网络错误');
-      expect(store.isLoading).toBe(false);
-    });
+    expect(mockedInvoke).toHaveBeenNthCalledWith(2, 'list_backups');
   });
 
-  describe('createBackup - 创建备份', () => {
-    it('应成功创建备份', async () => {
-      const mockBackup = {
-        id: '1',
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'manual',
-        timestamp: 1700000000,
-        description: '手动备份',
-      };
+  it('restore reports rolledBack/inconsistent without pretending success', async () => {
+    mockedInvoke.mockResolvedValueOnce(
+      outcome({ success: false, status: 'rolledBack', newGuid: A, currentGuid: A, message: '已回滚' })
+    );
+    const store = useBackupStore();
+    const result = await store.restoreBackup('op_pre');
+    expect(result.success).toBe(false);
+    expect(result.status).toBe('rolledBack');
+    expect(store.error).toBe('已回滚');
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+  });
 
-      // Mock createBackup 调用（使用 force=true 跳过重复检查）
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backup: mockBackup,
-        skipped: false,
-      });
-
-      const store = useBackupStore();
-      const result = await store.createBackup('手动备份', true); // 使用 force=true
-
-      expect(result.success).toBe(true);
-      expect(result.data).toEqual(mockBackup);
-      expect(store.backups).toContainEqual(mockBackup);
+  it('passes explicit confirmLast for delete and clear', async () => {
+    mockedInvoke.mockResolvedValueOnce({ success: true }).mockResolvedValueOnce({ success: true });
+    const store = useBackupStore();
+    store.backups = [backup({ equalsCurrent: true })];
+    await store.deleteBackup('op_pre', true);
+    await store.clearAllBackups(true);
+    expect(mockedInvoke).toHaveBeenNthCalledWith(1, 'delete_backup_by_id', {
+      id: 'op_pre',
+      confirmLast: true,
     });
+    expect(mockedInvoke).toHaveBeenNthCalledWith(2, 'clear_all_backups', { confirmLast: true });
+    expect(store.backups).toEqual([]);
+  });
 
-    it('应处理重复备份跳过的情况', async () => {
-      const existingBackup = {
-        id: '1',
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'manual',
-        timestamp: 1700000000,
-        description: '已有备份',
-      };
-
-      // Mock loadBackups 调用
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backups: [existingBackup],
-        count: 1,
-      });
-
-      // Mock read_machine_id 调用
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'manual',
-      });
-
-      const store = useBackupStore();
-      const result = await store.createBackup();
-
-      expect(result.success).toBe(true);
-      expect(result.message).toBe('该机器码已存在备份，已跳过');
-    });
-
-    it('应处理创建失败的情况', async () => {
-      // Mock loadBackups 调用
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backups: [],
-        count: 0,
-      });
-
-      // Mock read_machine_id 调用
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'manual',
-      });
-
-      // Mock createBackup 失败
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '备份失败',
-      });
-
-      const store = useBackupStore();
-      const result = await store.createBackup();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('备份失败');
-    });
-
-    it('使用 force=true 时应跳过重复检查直接创建', async () => {
-      const mockBackup = {
-        id: '2',
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'manual',
-        timestamp: 1700000000,
-        description: '强制备份',
-      };
-
-      // Mock createBackup 调用（不调用 loadBackups 和 read_machine_id）
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backup: mockBackup,
-        skipped: false,
-      });
-
-      const store = useBackupStore();
-      const result = await store.createBackup('强制备份', true);
-
-      expect(result.success).toBe(true);
-      expect(result.data).toEqual(mockBackup);
+  it('updates note on the returned immutable record', async () => {
+    const updated = backup({ description: '新备注' });
+    mockedInvoke.mockResolvedValueOnce({ success: true, backup: updated });
+    const store = useBackupStore();
+    store.backups = [backup({ description: '旧备注' })];
+    const result = await store.updateBackupDescription('op_pre', '新备注');
+    expect(result.success).toBe(true);
+    expect(store.backups[0].description).toBe('新备注');
+    expect(mockedInvoke).toHaveBeenCalledWith('update_backup_description_command', {
+      id: 'op_pre',
+      description: '新备注',
     });
   });
 
-  describe('deleteBackup - 删除备份', () => {
-    it('应成功删除备份', async () => {
-      mockedInvoke.mockResolvedValueOnce({
+  it('exports and imports via backend paths, then reloads', async () => {
+    mockedInvoke
+      .mockResolvedValueOnce({
         success: true,
-      });
-
-      const store = useBackupStore();
-      store.backups = [
-        {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000,
-        },
-      ];
-
-      const result = await store.deleteBackup('1');
-
-      expect(result.success).toBe(true);
-      expect(store.backups).toHaveLength(0);
-      expect(mockedInvoke).toHaveBeenCalledWith('delete_backup_by_id', { id: '1' });
-    });
-
-    it('删除备份时应清除选中状态', async () => {
-      mockedInvoke.mockResolvedValueOnce({
+        path: 'C:\\safe\\bundle.json',
+        count: 2,
+        sha256: 'abcd',
+      })
+      .mockResolvedValueOnce({
         success: true,
-      });
-
-      const store = useBackupStore();
-      store.backups = [
-        {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000,
-        },
-      ];
-      store.selectedBackupId = '1';
-
-      await store.deleteBackup('1');
-
-      expect(store.selectedBackupId).toBeNull();
-    });
-
-    it('应处理删除失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '删除失败',
-      });
-
-      const store = useBackupStore();
-      const result = await store.deleteBackup('1');
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('删除失败');
+        path: 'C:\\safe\\bundle.json',
+        imported: 1,
+        skipped: 1,
+      })
+      .mockResolvedValueOnce({ success: true, backups: [backup()], count: 1 });
+    const store = useBackupStore();
+    const exported = await store.exportBackups('C:\\safe\\bundle.json');
+    expect(exported.success).toBe(true);
+    expect(exported.data?.count).toBe(2);
+    const imported = await store.importBackups('C:\\safe\\bundle.json');
+    expect(imported.success).toBe(true);
+    expect(imported.data?.imported).toBe(1);
+    expect(store.backupCount).toBe(1);
+    expect(mockedInvoke).toHaveBeenCalledWith('export_backups_command', {
+      path: 'C:\\safe\\bundle.json',
     });
   });
 
-  describe('clearAllBackups - 清空所有备份', () => {
-    it('应成功清空所有备份', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-      });
-
-      const store = useBackupStore();
-      store.backups = [
-        {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000,
-        },
-        {
-          id: '2',
-          guid: '550E8400-E29B-41D4-A716-446655440001',
-          source: 'manual',
-          timestamp: 1700000001,
-        },
-      ];
-      store.selectedBackupId = '1';
-
-      const result = await store.clearAllBackups();
-
-      expect(result.success).toBe(true);
-      expect(store.backups).toHaveLength(0);
-      expect(store.selectedBackupId).toBeNull();
-      expect(store.hasBackups).toBe(false);
-    });
-
-    it('应处理清空失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '清空失败',
-      });
-
-      const store = useBackupStore();
-      const result = await store.clearAllBackups();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('清空失败');
-    });
-  });
-
-  describe('restoreBackup - 恢复备份', () => {
-    it('应成功恢复备份', async () => {
-      const mockResult = {
-        success: true,
-        previousGuid: 'OLD-GUID-HERE',
-        restoredGuid: '550E8400-E29B-41D4-A716-446655440000',
-        preBackup: {
-          id: '2',
-          guid: 'OLD-GUID-HERE',
-          source: 'auto',
-          timestamp: 1700000001,
-        },
-        restoredFrom: {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000,
-        },
-        message: '恢复成功',
-      };
-
-      mockedInvoke.mockResolvedValueOnce(mockResult);
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        backups: [],
-        count: 0,
-      });
-
-      const store = useBackupStore();
-      const result = await store.restoreBackup('1');
-
-      expect(result.success).toBe(true);
-      expect(result.data?.previousGuid).toBe('OLD-GUID-HERE');
-      expect(result.data?.restoredGuid).toBe('550E8400-E29B-41D4-A716-446655440000');
-      expect(mockedInvoke).toHaveBeenCalledWith('restore_backup_by_id_command', { id: '1' });
-    });
-
-    it('应处理恢复失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '恢复失败',
-      });
-
-      const store = useBackupStore();
-      const result = await store.restoreBackup('1');
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('恢复失败');
-    });
-  });
-
-  describe('selectBackup - 选择备份', () => {
-    it('应能选择备份', () => {
-      const store = useBackupStore();
-
-      store.selectBackup('1');
-
-      expect(store.selectedBackupId).toBe('1');
-    });
-
-    it('应能取消选择', () => {
-      const store = useBackupStore();
-      store.selectedBackupId = '1';
-
-      store.selectBackup(null);
-
-      expect(store.selectedBackupId).toBeNull();
-    });
-  });
-
-  describe('copyBackupGuid - 复制备份GUID', () => {
-    it('应成功复制GUID到剪贴板', async () => {
-      const store = useBackupStore();
-      const result = await store.copyBackupGuid('550E8400-E29B-41D4-A716-446655440000');
-
-      expect(result).toBe(true);
-    });
-  });
-
-  describe('formattedBackups - 格式化备份列表', () => {
-    it('应正确格式化备份日期', () => {
-      const store = useBackupStore();
-      store.backups = [
-        {
-          id: '1',
-          guid: '550E8400-E29B-41D4-A716-446655440000',
-          source: 'manual',
-          timestamp: 1700000000, // 2023-11-14
-        },
-      ];
-
-      const formatted = store.formattedBackups;
-
-      expect(formatted[0].formattedDate).toBeDefined();
-      expect(formatted[0].guid).toBe('550E8400-E29B-41D4-A716-446655440000');
-    });
+  it('returns structured failures for every IPC path and never fakes success', async () => {
+    const store = useBackupStore();
+    mockedInvoke.mockRejectedValue(new Error('IPC down'));
+    expect((await store.loadBackups()).success).toBe(false);
+    expect((await store.createBackup('x')).success).toBe(false);
+    expect((await store.deleteBackup('id', false)).success).toBe(false);
+    expect((await store.clearAllBackups(false)).success).toBe(false);
+    expect((await store.updateBackupDescription('id', 'x')).success).toBe(false);
+    expect((await store.restoreBackup('id')).success).toBe(false);
+    expect((await store.exportBackups('C:\\out.json')).success).toBe(false);
+    expect((await store.importBackups('C:\\in.json')).success).toBe(false);
+    expect(store.error).toContain('IPC down');
+    expect(store.backups).toEqual([]);
   });
 });

@@ -124,7 +124,7 @@ We reserve the right to modify this disclaimer at any time without notice. Your 
 
 如果您对本免责声明有任何疑问，请通过以下方式联系我们：
 
-- **GitHub Issues**: [https://github.com/luxiaosen8/MachineID-Manage/issues](https://github.com/luxiaosen8/MachineID-Manage/issues)
+- **GitHub Issues**: [https://github.com/luxiaosen1995/MachineID-Manage/issues](https://github.com/luxiaosen1995/MachineID-Manage/issues)
 
 ---
 

@@ -13,7 +13,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-2-blue.svg)](https://tauri.app/)
 [![Vue](https://img.shields.io/badge/Vue-3-4FC08D.svg)](https://vuejs.org/)
 [![Windows](https://img.shields.io/badge/Windows-10/11-blue.svg)]()
-[![Release](https://img.shields.io/github/v/release/luxiaosen8/MachineID-Manage)](https://github.com/luxiaosen8/MachineID-Manage/releases)
+[![Release](https://img.shields.io/github/v/release/luxiaosen1995/MachineID-Manage)](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 
 </div>
 
@@ -36,16 +36,36 @@ MachineID-Manage 是一款基于 **Rust + Tauri 2 + Vue 3** 开发的 Windows �
 
 ---
 
+## 事务安全
+
+MachineID-Manage 把对 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` 的写入当作一次事务，而不是单次覆盖。
+
+- **写入前验证原始快照。** 保存原始值类型与注册表精确字节到 `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`；快照未落盘并通过 SHA-256 校验时绝不写注册表。
+- **日志化替换。** `PREPARED → WRITE_ATTEMPTED → COMMITTED` 记录阶段；读回不符合预期会自动回滚到精确原值，回滚也不能确认时返回 `inconsistent`，不会伪装成普通失败。
+- **结果语义准确。** `committed`、`rolledBack`、`inconsistent`、`interrupted` 明确区分。写后备份或历史记录失败不会把已确认的注册表成功改判为失败；每次操作都会重新抓取当时的前像，不因曾经备份过而跳过。
+- **随机码只由后端生成。** UUID v4 由 Rust `OsRng` 生成；预览由后端保存、五分钟过期且只能消费一次，前端不再自行生成替代目标。
+- **崩溃恢复。** 应用中途停止后，下次启动会对比日志中的原值、目标值和实际值；无法判断时锁定写入并展示备份 ID，不替用户猜测覆盖。
+- **便携模式显式开启。** 普通安装使用当前用户的 `%LOCALAPPDATA%` 目录；只有可执行文件旁存在 `portable.mode` 时才使用同目录 `.data`。
+- **独立恢复与导出。** 备份可带逐条校验信息导出/导入；同一 Rust 核心提供命令行恢复入口：`machineid-manage.exe --restore <备份记录 ID>`。
+
+### “无损还原”的范围
+
+本工具只能把备份过的 `MachineGuid` 值、值类型和注册表视图原样恢复；不能恢复 Windows 激活、第三方软件授权、应用缓存的设备指纹、厂商服务端设备绑定或企业策略。修改 `MachineGuid` 不是微软推荐的日常操作，操作前应核对软件许可并自行做独立系统备份。
+
+所有默认 Rust 测试使用内存注册表；真实注册表写入只在明确授权的 Windows 测试环境中进行，不属于 `cargo test` 的一部分。
+
+---
+
 ## 下载
 
 ### 最新版本 (v2.2.0)
 
 | 平台 | 安装包 | 便携版 |
 |------|--------|--------|
-| Windows x64 | [MachineID-Manage_2.2.0_x64-setup.exe](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) | [MachineID-Manage_2.2.0_windows_portable.zip](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) |
-| Windows MSI | [MachineID-Manage_2.2.0_x64_en-US.msi](https://github.com/luxiaosen8/MachineID-Manage/releases/latest) | - |
+| Windows x64 | [MachineID-Manage_2.2.0_x64-setup.exe](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) | [MachineID-Manage_2.2.0_windows_portable.zip](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) |
+| Windows MSI | [MachineID-Manage_2.2.0_x64_en-US.msi](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) | - |
 
-> **注意**: 所有下载可在 [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases) 页面获取。
+> **注意**: 所有下载可在 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases) 页面获取。
 
 ---
 
@@ -97,21 +117,21 @@ MachineID-Manage 是一款基于 **Rust + Tauri 2 + Vue 3** 开发的 Windows �
 ### 安装方法
 
 #### 方法 1: 安装包 (推荐)
-1. 从 [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases) 下载最新的 `.msi` 或 `.exe` 安装包
+1. 从 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases) 下载最新的 `.msi` 或 `.exe` 安装包
 2. 运行安装程序并按照向导操作
 3. 从开始菜单启动 MachineID-Manage
 
 #### 方法 2: 便携版 (无需安装)
-1. 从 [Releases](https://github.com/luxiaosen8/MachineID-Manage/releases) 下载 `MachineID-Manage_*_windows_portable.zip`
+1. 从 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases) 下载 `MachineID-Manage_*_windows_portable.zip`
 2. 解压 ZIP 文件到您想要的位置
 3. 直接运行 `machineid-manage.exe`
 
-> **注意**: 便携版将数据存储在应用程序目录下的 `.data` 文件夹中。
+> **注意**: 便携包内含显式的 `portable.mode` 标记，数据保存在同目录 `.data` 文件夹；普通安装把备份保存在 `%LOCALAPPDATA%\MachineID-Manage\data`，不写入程序安装目录。
 
 #### 方法 3: 从源码构建
 ```bash
 # 克隆仓库
-git clone https://github.com/luxiaosen8/MachineID-Manage.git
+git clone https://github.com/luxiaosen1995/MachineID-Manage.git
 cd MachineID-Manage
 
 # 安装依赖
@@ -288,9 +308,9 @@ npm run format
 
 ## 联系方式
 
-- **GitHub**: [https://github.com/luxiaosen8/MachineID-Manage](https://github.com/luxiaosen8/MachineID-Manage)
-- **Issues**: [https://github.com/luxiaosen8/MachineID-Manage/issues](https://github.com/luxiaosen8/MachineID-Manage/issues)
-- **Releases**: [https://github.com/luxiaosen8/MachineID-Manage/releases](https://github.com/luxiaosen8/MachineID-Manage/releases)
+- **GitHub**: [https://github.com/luxiaosen1995/MachineID-Manage](https://github.com/luxiaosen1995/MachineID-Manage)
+- **Issues**: [https://github.com/luxiaosen1995/MachineID-Manage/issues](https://github.com/luxiaosen1995/MachineID-Manage/issues)
+- **Releases**: [https://github.com/luxiaosen1995/MachineID-Manage/releases](https://github.com/luxiaosen1995/MachineID-Manage/releases)
 
 ---
 

@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "status": "committed",
+  "previousGuid": "550E8400-E29B-41D4-A716-446655440000",
+  "newGuid": "12345678-1234-4234-8234-123456789012",
+  "currentGuid": "12345678-1234-4234-8234-123456789012",
+  "preBackup": null,
+  "postBackup": null,
+  "warnings": [],
+  "message": "committed"
+}

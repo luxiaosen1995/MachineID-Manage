@@ -30,7 +30,7 @@ import { storeToRefs } from 'pinia';
 const machineIdStore = useMachineIdStore();
 const dialogStore = useDialogStore();
 
-const { hasPermission, permissionMethod, permissionError, isLoading, isPermissionStale } = storeToRefs(machineIdStore);
+const { hasPermission, permissionError, isLoading, isPermissionStale } = storeToRefs(machineIdStore);
 
 const badgeClass = computed(() => {
   if (isLoading.value) {

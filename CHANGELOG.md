@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Transactional MachineGuid replacement/restoration with verified raw registry snapshots, SHA-256 checks, write-ahead operation journal, readback confirmation and compensating rollback.
+- Crash recovery on startup with explicit `committed`, `rolledBack`, `inconsistent` and interrupted states.
+- Backend-issued single-use randomized GUID previews, immutable backup notes, export/import, and `--restore <record-id>` command-line recovery.
+- Rust registry abstraction and failure-injection tests; Playwright browser smoke and blocking CI gates.
+
+### Changed
+- Normal data storage now defaults to `%LOCALAPPDATA%\\MachineID-Manage\\data`; portable mode requires an explicit `portable.mode` marker.
+- Removed the unused second DDD architecture and stale BDD/placeholder tests; unified the Rust↔TypeScript camelCase contract with a shared serialization fixture.
+- Switched to flat ESLint config, made quality/security/test jobs blocking, and removed the unused Tauri shell plugin and permission.
+
+### Security
+- Removed the tracked machine GUID backup file from the current tree. The previously committed history still requires a coordinated history purge.
+
 ## [1.4.0] - 2026-01-28
 
 ### Added
@@ -52,5 +68,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[1.4.0]: https://github.com/luxiaosen8/MachineID-Manage/releases/tag/v1.4.0
-[1.3.7]: https://github.com/luxiaosen8/MachineID-Manage/releases/tag/v1.3.7
+[1.4.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.4.0
+[1.3.7]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.3.7

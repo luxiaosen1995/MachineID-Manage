@@ -25,6 +25,7 @@
               </div>
               <button
                 class="text-slate-400 hover:text-white transition-colors"
+                aria-label="关闭"
                 @click="close"
               >
                 <X class="w-5 h-5" />
@@ -46,13 +47,14 @@
                   新生成的 MachineGuid
                 </label>
                 <div class="flex items-center gap-2">
-                  <code class="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-purple-400 font-mono">
-                    {{ generatedGuid }}
+                  <code class="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-purple-400 font-mono break-all">
+                    {{ generatedGuid || '正在向后端申请预览…' }}
                   </code>
-                  <Button variant="outline" size="icon" @click="regenerate" title="重新生成">
+                  <Button variant="outline" size="icon" @click="regenerate" title="重新生成" :disabled="isLoading || isPreviewLoading">
                     <RefreshCw class="w-4 h-4" />
                   </Button>
                 </div>
+                <p v-if="previewError" class="mt-2 text-xs text-red-400">{{ previewError }}</p>
               </div>
 
               <!-- 描述输入 -->
@@ -76,7 +78,7 @@
               </Button>
               <Button
                 variant="destructive"
-                :disabled="isLoading"
+                :disabled="isLoading || isPreviewLoading || !previewId || !generatedGuid"
                 :loading="isLoading"
                 @click="handleGenerate"
               >
@@ -101,10 +103,13 @@ const dialogStore = useDialogStore();
 const machineIdStore = useMachineIdStore();
 
 const { generateModalVisible } = storeToRefs(dialogStore);
-const { isLoading } = storeToRefs(machineIdStore);
+const { isLoading, currentGuid } = storeToRefs(machineIdStore);
 
 const generatedGuid = ref('');
+const previewId = ref('');
 const description = ref('');
+const isPreviewLoading = ref(false);
+const previewError = ref('');
 
 // 当对话框打开时从后端获取预览 GUID
 watch(() => generateModalVisible.value, async (visible) => {
@@ -116,18 +121,25 @@ watch(() => generateModalVisible.value, async (visible) => {
 
 // 从后端获取预览 GUID，确保预览值和实际替换值一致
 async function refreshPreviewGuid() {
-  const result = await machineIdStore.previewRandomGuid();
-  if (result.success && result.data) {
-    generatedGuid.value = result.data;
-  } else {
-    // 如果后端获取失败，使用前端生成作为备选
-    const { generateGuid } = await import('@utils');
-    generatedGuid.value = generateGuid();
+  isPreviewLoading.value = true;
+  previewError.value = '';
+  generatedGuid.value = '';
+  previewId.value = '';
+  try {
+    const result = await machineIdStore.previewRandomGuid();
+    if (result.success && result.data) {
+      previewId.value = result.data.previewId;
+      generatedGuid.value = result.data.guid;
+    } else {
+      previewError.value = result.error || '后端未能生成安全预览，请重试';
+    }
+  } finally {
+    isPreviewLoading.value = false;
   }
 }
 
 function regenerate() {
-  refreshPreviewGuid();
+  void refreshPreviewGuid();
 }
 
 function close() {
@@ -137,7 +149,7 @@ function close() {
 async function handleGenerate() {
   const confirmed = await dialogStore.showConfirm({
     title: '最终确认',
-    message: `确定要将机器码替换为随机生成的 GUID 吗？`,
+    message: `当前机器码：${currentGuid.value || '未知'}\n新机器码：${generatedGuid.value}\n\n确认后会先保存并校验当前原始值，再写入并读回验证；失败时将自动回滚。`,
     confirmText: '确认替换',
     cancelText: '取消',
     variant: 'destructive',
@@ -145,12 +157,25 @@ async function handleGenerate() {
   });
 
   if (confirmed) {
-    // 传递预览的 GUID，确保预览值和实际替换值一致
-    const result = await machineIdStore.generateRandomMachineId(description.value, generatedGuid.value);
+    // 只提交后端签发的一次性预览 ID；实际写入值取自后端保存的预览。
+    const result = await machineIdStore.generateRandomMachineId(description.value, previewId.value);
 
     if (result.success) {
       close();
       await dialogStore.showSuccess('生成成功', result.message || '新的机器码已生成并替换');
+      if (result.warnings?.length) {
+        await dialogStore.showWarning('后续记录提醒', result.warnings.join('\n'));
+      }
+    } else if (result.status === 'rolledBack') {
+      await dialogStore.showError(
+        '生成未生效，原值已确认',
+        result.message || '写入校验失败，但已确认原 MachineGuid 未改变。'
+      );
+    } else if (result.status === 'inconsistent') {
+      await dialogStore.showError(
+        '状态不一致，请立即恢复',
+        result.message || '回滚未成功，请使用恢复提示中的备份路径处理。'
+      );
     } else {
       await dialogStore.showError('生成失败', result.error || '生成过程中发生错误');
     }

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import type { DialogConfig, AlertType, ConfirmType } from '../types/index';
+import type { DialogConfig } from '../types/index';
 
 type DialogResolve = (value: boolean) => void;
 type AlertResolve = () => void;

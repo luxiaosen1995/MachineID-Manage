@@ -1,144 +1,83 @@
-/**
- * ActionPanel 组件单元测试
- * TDD 实践：测试驱动开发
- */
-
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
-import { setActivePinia, createPinia } from 'pinia';
-import { ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import ActionPanel from '@components/features/ActionPanel.vue';
+import { useBackupStore } from '@stores/backup';
+import { useDialogStore } from '@stores/dialog';
+import { useMachineIdStore } from '@stores/machineId';
+import type { BackupItem } from '@types';
 
-// Mock 依赖
-vi.mock('lucide-vue-next', () => ({
-  Settings: { render: () => null },
-  Save: { render: () => null },
-  Sparkles: { render: () => null },
-  Edit3: { render: () => null },
-  AlertCircle: { render: () => null },
-  CheckCircle2: { render: () => null },
-}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+import { invoke } from '@tauri-apps/api/core';
+const mockedInvoke = vi.mocked(invoke);
 
-vi.mock('@utils', () => ({
-  cn: (...args: unknown[]) => args.filter(Boolean).join(' '),
-}));
+function backup(): BackupItem {
+  return {
+    id: 'manual_1_pre',
+    operationId: 'manual_1',
+    guid: '550E8400-E29B-41D4-A716-446655440000',
+    source: 'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+    timestamp: 1700000000,
+    reason: 'manual',
+    registryPath: 'SOFTWARE\\Microsoft\\Cryptography',
+    registryView: 'registry64',
+    valueType: 1,
+    rawDataHex: '00',
+    sha256: 'abc',
+    appVersion: '2.2.0',
+    valid: true,
+    restorable: true,
+    equalsCurrent: true,
+  };
+}
 
-describe('ActionPanel Component', () => {
+describe('ActionPanel real behavior', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
+  afterEach(() => vi.restoreAllMocks());
 
-  describe('渲染', () => {
-    it('应正确渲染组件', () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading"><slot /></button>',
-            },
-          },
-        },
-      });
+  it('renders real permission state and three actions', async () => {
+    const wrapper = mount(ActionPanel);
+    expect(wrapper.findAll('button')).toHaveLength(3);
+    expect(wrapper.text()).toContain('当前为普通权限');
 
-      expect(wrapper.find('h2').text()).toBe('管理操作');
-      expect(wrapper.text()).toContain('备份、生成和替换机器码');
-    });
-
-    it('应显示三个操作按钮', () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading"><slot /></button>',
-            },
-          },
-        },
-      });
-
-      expect(wrapper.text()).toContain('备份机器码');
-      expect(wrapper.text()).toContain('随机生成');
-      expect(wrapper.text()).toContain('自定义替换');
-    });
+    useMachineIdStore().hasPermission = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain('管理员权限已获取');
   });
 
-  describe('按钮点击事件', () => {
-    it('应触发备份按钮点击', async () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading" @click="$emit(\'click\')"><slot /></button>',
-            },
-          },
-        },
-      });
+  it('clicking backup calls backend without any force or local dedupe', async () => {
+    const dialog = useDialogStore();
+    vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    mockedInvoke.mockResolvedValueOnce({ success: true, backup: backup() });
+    const wrapper = mount(ActionPanel);
 
-      const buttons = wrapper.findAll('button');
-      const backupButton = buttons.find(b => b.text().includes('备份机器码'));
+    const button = wrapper.findAll('button').find((item) => item.text().includes('备份机器码'))!;
+    await button.trigger('click');
+    await flushPromises();
 
-      expect(backupButton).toBeDefined();
-    });
-
-    it('应触发生成按钮点击', async () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading" @click="$emit(\'click\')"><slot /></button>',
-            },
-          },
-        },
-      });
-
-      const buttons = wrapper.findAll('button');
-      const generateButton = buttons.find(b => b.text().includes('随机生成'));
-
-      expect(generateButton).toBeDefined();
-    });
-
-    it('应触发替换按钮点击', async () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading" @click="$emit(\'click\')"><slot /></button>',
-            },
-          },
-        },
-      });
-
-      const buttons = wrapper.findAll('button');
-      const replaceButton = buttons.find(b => b.text().includes('自定义替换'));
-
-      expect(replaceButton).toBeDefined();
-    });
+    expect(mockedInvoke).toHaveBeenCalledWith('backup_machine_guid', { description: '手动备份' });
+    expect(useBackupStore().backups[0].id).toBe('manual_1_pre');
+    expect(mockedInvoke.mock.calls[0][1]).not.toHaveProperty('force');
+    expect(dialog.showSuccess).toHaveBeenCalledWith('备份成功', expect.stringContaining('550E8400'));
   });
 
-  describe('权限状态显示', () => {
-    it('应显示权限状态区域', () => {
-      const wrapper = mount(ActionPanel, {
-        global: {
-          stubs: {
-            Button: {
-              props: ['variant', 'disabled', 'loading'],
-              template: '<button :disabled="disabled || loading"><slot /></button>',
-            },
-          },
-        },
-      });
+  it('clicking generate without permission opens elevation confirmation and calls restart', async () => {
+    const dialog = useDialogStore();
+    const machine = useMachineIdStore();
+    const confirm = vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
+    const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    const restart = vi.spyOn(machine, 'restartAsAdmin').mockResolvedValue({ success: true, message: '正在重启' });
+    const wrapper = mount(ActionPanel);
 
-      // 检查是否有权限状态显示区域
-      const sections = wrapper.findAll('div');
-      const hasPermissionSection = sections.some(s => 
-        s.classes().some(c => c.includes('emerald') || c.includes('amber'))
-      );
-      expect(hasPermissionSection).toBe(true);
-    });
+    const button = wrapper.findAll('button').find((item) => item.text().includes('随机生成'))!;
+    await button.trigger('click');
+    await flushPromises();
+
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '需要管理员权限' }));
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(showSuccess).toHaveBeenCalledWith('正在重启', expect.stringContaining('管理员'));
   });
 });

@@ -13,6 +13,9 @@ if (Test-Path $OutputDir) {
 New-Item -ItemType Directory -Path $OutputDir | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $OutputDir "resources") | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $OutputDir "icons") | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $OutputDir ".data") | Out-Null
+# 只有存在该显式标记时，程序才把数据写到 exe 同目录的 .data。
+New-Item -ItemType File -Force -Path (Join-Path $OutputDir "portable.mode") | Out-Null
 
 Write-Host "[2/4] Copying main executable..." -ForegroundColor Yellow
 Copy-Item (Join-Path $SourceDir "machineid-manage.exe") $OutputDir

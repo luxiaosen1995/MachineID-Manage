@@ -1,377 +1,188 @@
-/**
- * MachineId Store 单元测试
- * TDD 实践：测试驱动开发
- */
-
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { setActivePinia, createPinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import { useMachineIdStore } from '@stores/machineId';
+import { useBackupStore } from '@stores/backup';
+import type { TransactionOutcome } from '@types';
+import outcomeFixture from '../../fixtures/transaction-outcome.json';
 
-// Mock Tauri API
-vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(),
-}));
-
-vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
-  writeText: vi.fn(),
-}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-
+import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 const mockedInvoke = vi.mocked(invoke);
 
-describe('MachineId Store', () => {
+const A = '550E8400-E29B-41D4-A716-446655440000';
+const B = '12345678-1234-4234-8234-123456789012';
+
+function outcome(overrides: Partial<TransactionOutcome> = {}): TransactionOutcome {
+  return {
+    ...(structuredClone(outcomeFixture) as TransactionOutcome),
+    warnings: [],
+    ...overrides,
+  };
+}
+
+describe('MachineId store → Rust transaction contract', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
+  afterEach(() => vi.restoreAllMocks());
 
-  afterEach(() => {
-    vi.restoreAllMocks();
+  it('reads the current MachineGuid and clears stale state on failure', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockResolvedValueOnce({ success: true, guid: A, source: 'HKLM\\Cryptography' });
+    expect((await store.readMachineId()).success).toBe(true);
+    expect(store.currentGuid).toBe(A);
+
+    mockedInvoke.mockRejectedValueOnce(new Error('拒绝访问'));
+    expect((await store.readMachineId()).success).toBe(false);
+    expect(store.currentGuid).toBe('');
+    expect(store.error).toContain('拒绝访问');
   });
 
-  describe('初始状态', () => {
-    it('应有正确的初始状态', () => {
-      const store = useMachineIdStore();
-
-      expect(store.currentGuid).toBe('');
-      expect(store.source).toBe('');
-      expect(store.hasPermission).toBe(false);
-      expect(store.permissionMethod).toBe('');
-      expect(store.permissionError).toBeNull();
-      expect(store.isLoading).toBe(false);
-      expect(store.error).toBeNull();
-      expect(store.canModify).toBe(false);
+  it('parses camelCase permission responses and caches until force refresh', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockResolvedValue({
+      success: true,
+      hasPermission: true,
+      method: 'registry_write',
+      errorType: null,
+      errorMessage: null,
+      debugInfo: null,
     });
+    const first = await store.checkPermission();
+    expect(first.data?.hasPermission).toBe(true);
+    expect(store.canModify).toBe(true);
+    await store.checkPermission();
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    await store.refreshPermission();
+    expect(mockedInvoke).toHaveBeenCalledTimes(2);
   });
 
-  describe('readMachineId - 读取机器码', () => {
-    it('应成功读取机器码', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'registry',
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.readMachineId();
-
-      expect(result.success).toBe(true);
-      expect(result.data).toEqual({
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'registry',
-      });
-      expect(store.currentGuid).toBe('550E8400-E29B-41D4-A716-446655440000');
-      expect(store.source).toBe('registry');
-      expect(store.isLoading).toBe(false);
+  it('uses the exact Rust outcome fixture, not a camelCase mock invented in the test', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockImplementation(async (command) => {
+      if (command === 'write_machine_guid_command') return outcome();
+      if (command === 'list_backups') return { success: true, backups: [], count: 0 };
+      throw new Error(`unexpected command: ${String(command)}`);
     });
 
-    it('应处理读取失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '读取失败',
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.readMachineId();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('读取失败');
-      expect(store.error).toBe('读取失败');
-      expect(store.isLoading).toBe(false);
+    const result = await store.writeMachineId(B, '测试替换');
+    expect(result.success).toBe(true);
+    expect(result.status).toBe('committed');
+    expect(result.data).toEqual({ previousGuid: A, newGuid: B });
+    expect(store.currentGuid).toBe(B);
+    expect(mockedInvoke).toHaveBeenCalledWith('write_machine_guid_command', {
+      newGuid: B,
+      description: '测试替换',
     });
-
-    it('应处理异常情况', async () => {
-      mockedInvoke.mockRejectedValueOnce(new Error('系统错误'));
-
-      const store = useMachineIdStore();
-      const result = await store.readMachineId();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('系统错误');
-      expect(store.isLoading).toBe(false);
-    });
+    expect(useBackupStore().loadBackups).toBeDefined();
   });
 
-  describe('checkPermission - 检查权限', () => {
-    it('应成功检查到管理员权限', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        has_permission: true,
-        method: 'token',
-        error_type: null,
-        error_message: null,
-        debug_info: null,
-      });
+  it.each([
+    ['rolledBack', false, A, '已回滚'],
+    ['inconsistent', false, '11111111-2222-4333-8444-555555555555', '状态不一致'],
+  ] as const)('reflects %s outcome and authoritative currentGuid', async (status, success, current, message) => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockResolvedValueOnce(
+      outcome({ success, status, currentGuid: current, newGuid: current, message })
+    );
+    const result = await store.writeMachineId(B);
+    expect(result.success).toBe(false);
+    expect(result.status).toBe(status);
+    expect(store.currentGuid).toBe(current);
+    expect(store.error).toBe(message);
+  });
 
-      const store = useMachineIdStore();
-      const result = await store.checkPermission();
-
-      expect(result.success).toBe(true);
-      expect(result.data?.hasPermission).toBe(true);
-      expect(store.hasPermission).toBe(true);
-      expect(store.canModify).toBe(true);
-      expect(store.permissionMethod).toBe('token');
+  it('keeps the preimage and warning when committed history is pending', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockImplementation(async (command) => {
+      if (command === 'write_machine_guid_command') {
+        return outcome({ warnings: ['历史记录暂未补齐，将在下次启动重试'] });
+      }
+      if (command === 'list_backups') return { success: true, backups: [], count: 0 };
+      throw new Error(`unexpected command: ${String(command)}`);
     });
+    const result = await store.writeMachineId(B);
+    expect(result.success).toBe(true);
+    expect(result.warnings).toEqual(['历史记录暂未补齐，将在下次启动重试']);
+  });
 
-    it('应检测到无管理员权限', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        has_permission: false,
-        method: 'none',
-        error_type: null,
-        error_message: null,
-        debug_info: null,
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.checkPermission();
-
-      expect(result.success).toBe(true);
-      expect(result.data?.hasPermission).toBe(false);
-      expect(store.hasPermission).toBe(false);
-      expect(store.canModify).toBe(false);
+  it('preview ID is issued by the backend and passed unchanged on confirmation', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockResolvedValueOnce({
+      success: true,
+      previewId: 'preview_abc',
+      guid: B,
+      expiresAt: 1799999999999,
     });
+    const preview = await store.previewRandomGuid();
+    expect(preview.success).toBe(true);
+    expect(preview.data).toEqual({ previewId: 'preview_abc', guid: B, expiresAt: 1799999999999 });
 
-    it('应处理权限检查失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        has_permission: false,
-        method: 'unknown',
-        error_type: 'check_failed',
-        error_message: '权限检查失败',
-        debug_info: null,
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.checkPermission();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('权限检查失败');
-      expect(store.hasPermission).toBe(false);
+    mockedInvoke.mockImplementation(async (command) => {
+      if (command === 'generate_random_guid_command') return outcome();
+      if (command === 'list_backups') return { success: true, backups: [], count: 0 };
+      throw new Error(`unexpected command: ${String(command)}`);
     });
-
-    it('应使用缓存的权限检查结果', async () => {
-      // 第一次调用
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        has_permission: true,
-        method: 'token',
-      });
-
-      const store = useMachineIdStore();
-      await store.checkPermission();
-
-      // 第二次调用应该使用缓存
-      const result = await store.checkPermission();
-
-      expect(result.success).toBe(true);
-      expect(result.data?.hasPermission).toBe(true);
-      // 只调用了一次 invoke
-      expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    });
-
-    it('强制刷新时应忽略缓存', async () => {
-      mockedInvoke.mockResolvedValue({
-        success: true,
-        has_permission: true,
-        method: 'token',
-      });
-
-      const store = useMachineIdStore();
-      await store.checkPermission();
-      await store.checkPermission(true); // 强制刷新
-
-      expect(mockedInvoke).toHaveBeenCalledTimes(2);
+    const generated = await store.generateRandomMachineId('随机生成', preview.data!.previewId);
+    expect(generated.success).toBe(true);
+    expect(mockedInvoke).toHaveBeenCalledWith('generate_random_guid_command', {
+      description: '随机生成',
+      previewId: 'preview_abc',
     });
   });
 
-  describe('refreshPermission - 刷新权限', () => {
-    it('应强制刷新权限状态', async () => {
-      mockedInvoke.mockResolvedValue({
-        success: true,
-        has_permission: true,
-        method: 'token',
-      });
-
-      const store = useMachineIdStore();
-      await store.refreshPermission();
-
-      expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    });
+  it('never falls back to a frontend-generated GUID when preview is missing', async () => {
+    const store = useMachineIdStore();
+    const result = await store.generateRandomMachineId('没有预览');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('缺少后端预览');
+    expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
-  describe('writeMachineId - 写入机器码', () => {
-    it('应成功写入机器码', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        previous_guid: 'OLD-GUID-HERE',
-        new_guid: '550E8400-E29B-41D4-A716-446655440000',
-        message: '写入成功',
-      });
-
-      const store = useMachineIdStore();
-      store.hasPermission = true;
-      const result = await store.writeMachineId('550E8400-E29B-41D4-A716-446655440000', '测试描述');
-
-      expect(result.success).toBe(true);
-      expect(result.data?.previousGuid).toBe('OLD-GUID-HERE');
-      expect(result.data?.newGuid).toBe('550E8400-E29B-41D4-A716-446655440000');
-      expect(store.currentGuid).toBe('550E8400-E29B-41D4-A716-446655440000');
-      expect(mockedInvoke).toHaveBeenCalledWith('write_machine_guid_command', {
-        newGuid: '550E8400-E29B-41D4-A716-446655440000',
-        description: '测试描述',
-      });
-    });
-
-    it('应处理写入失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '写入失败',
-      });
-
-      const store = useMachineIdStore();
-      store.hasPermission = true;
-      const result = await store.writeMachineId('550E8400-E29B-41D4-A716-446655440000');
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('写入失败');
-    });
-
-    it('应处理异常情况', async () => {
-      mockedInvoke.mockRejectedValueOnce(new Error('注册表访问失败'));
-
-      const store = useMachineIdStore();
-      store.hasPermission = true;
-      const result = await store.writeMachineId('550E8400-E29B-41D4-A716-446655440000');
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('注册表访问失败');
-    });
+  it('loads and acknowledges a persisted recovery report', async () => {
+    const store = useMachineIdStore();
+    const report = {
+      operationId: 'op_recovery',
+      kind: 'replace' as const,
+      status: 'inconsistent' as const,
+      wasInterrupted: true,
+      originalGuid: A,
+      targetGuid: B,
+      currentGuid: '11111111-2222-4333-8444-555555555555',
+      backupId: 'op_recovery_pre',
+      message: '当前值不一致',
+      reportedAt: 1,
+    };
+    mockedInvoke.mockResolvedValueOnce(report).mockResolvedValueOnce({ success: true });
+    expect(await store.checkRecovery()).toEqual(report);
+    expect(store.recoveryReport?.status).toBe('inconsistent');
+    await store.acknowledgeRecovery();
+    expect(store.recoveryReport).toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith('acknowledge_recovery_command');
   });
 
-  describe('generateRandomMachineId - 生成随机机器码', () => {
-    it('应成功生成随机机器码', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        previous_guid: 'OLD-GUID-HERE',
-        new_guid: 'NEW-RANDOM-GUID',
-        message: '生成成功',
-      });
-
-      const store = useMachineIdStore();
-      store.hasPermission = true;
-      const result = await store.generateRandomMachineId('随机生成测试');
-
-      expect(result.success).toBe(true);
-      expect(result.data?.previousGuid).toBe('OLD-GUID-HERE');
-      expect(result.data?.newGuid).toBe('NEW-RANDOM-GUID');
-      expect(store.currentGuid).toBe('NEW-RANDOM-GUID');
-      expect(mockedInvoke).toHaveBeenCalledWith('generate_random_guid_command', {
-        description: '随机生成测试',
-      });
-    });
-
-    it('应处理生成失败的情况', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        error: '生成失败',
-      });
-
-      const store = useMachineIdStore();
-      store.hasPermission = true;
-      const result = await store.generateRandomMachineId();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('生成失败');
-    });
+  it('does not fabricate a stale hard-coded version when backend fails', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockRejectedValueOnce(new Error('IPC down'));
+    expect(await store.getAppVersion()).toBe('未知');
+    expect(store.appVersion).toBe('未知');
   });
 
-  describe('restartAsAdmin - 以管理员身份重启', () => {
-    it('应成功触发重启', async () => {
-      // 模拟新的 API 响应格式
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        message: '程序将以管理员身份重启',
-        platform: 'windows',
-        error: null,
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.restartAsAdmin();
-
-      expect(result.success).toBe(true);
-      expect(result.message).toBe('程序将以管理员身份重启');
-      expect(mockedInvoke).toHaveBeenCalledWith('restart_as_admin_command');
-    });
-
-    it('应处理重启失败的情况', async () => {
-      // 模拟后端返回的失败响应
-      mockedInvoke.mockResolvedValueOnce({
-        success: false,
-        message: '重启失败',
-        platform: 'windows',
-        error: '无法以管理员身份启动',
-      });
-
-      const store = useMachineIdStore();
-      const result = await store.restartAsAdmin();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('无法以管理员身份启动');
-    });
-
-    it('应处理异常情况', async () => {
-      mockedInvoke.mockRejectedValueOnce(new Error('网络错误'));
-
-      const store = useMachineIdStore();
-      const result = await store.restartAsAdmin();
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('网络错误');
-    });
-  });
-
-  describe('copyToClipboard - 复制到剪贴板', () => {
-    it('应有 GUID 时才能复制', async () => {
-      const store = useMachineIdStore();
-      store.currentGuid = '';
-
-      const result = await store.copyToClipboard();
-
-      expect(result).toBe(false);
-    });
-
-    it('应成功复制到剪贴板', async () => {
-      const { writeText } = await import('@tauri-apps/plugin-clipboard-manager');
-      const store = useMachineIdStore();
-      store.currentGuid = '550E8400-E29B-41D4-A716-446655440000';
-
-      const result = await store.copyToClipboard();
-
-      expect(result).toBe(true);
-      expect(writeText).toHaveBeenCalledWith('550E8400-E29B-41D4-A716-446655440000');
-    });
-  });
-
-  describe('initialize - 初始化', () => {
-    it('应正确初始化应用', async () => {
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        has_permission: true,
-        method: 'token',
-      });
-      mockedInvoke.mockResolvedValueOnce({
-        success: true,
-        guid: '550E8400-E29B-41D4-A716-446655440000',
-        source: 'registry',
-      });
-
-      const store = useMachineIdStore();
-      await store.initialize();
-
-      expect(store.hasPermission).toBe(true);
-      expect(store.currentGuid).toBe('550E8400-E29B-41D4-A716-446655440000');
-    });
+  it('surfaces IPC errors for every write/preview/restart path', async () => {
+    const store = useMachineIdStore();
+    mockedInvoke.mockRejectedValue(new Error('IPC down'));
+    expect((await store.checkPermission(true)).success).toBe(false);
+    expect(store.hasPermission).toBe(false);
+    expect((await store.writeMachineId(B)).success).toBe(false);
+    expect((await store.previewRandomGuid()).success).toBe(false);
+    expect((await store.generateRandomMachineId('x', 'preview_1')).success).toBe(false);
+    expect((await store.restartAsAdmin()).success).toBe(false);
+    store.currentGuid = B;
+    vi.mocked(writeText).mockRejectedValueOnce(new Error('剪贴板不可用'));
+    expect(await store.copyToClipboard()).toBe(false);
   });
 });
