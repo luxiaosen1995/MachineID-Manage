@@ -113,7 +113,7 @@ All default Rust tests use an in-memory registry. Real registry writes are only 
 |-------------|---------|
 | OS | Windows 10/11 |
 | Rust | 1.70 or higher |
-| Node.js | 18+ (for development) |
+| Node.js | 22.12+ (for development) |
 | Admin Rights | Required for registry modifications |
 
 ### Installation

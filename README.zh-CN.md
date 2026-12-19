@@ -113,7 +113,7 @@ MachineID-Manage 把对 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` 的�
 |------|------|
 | 操作系统 | Windows 10/11 |
 | Rust | 1.70 或更高版本 |
-| Node.js | 18+ (开发环境) |
+| Node.js | 22.12+ (开发环境) |
 | 管理员权限 | 修改注册表需要 |
 
 ### 安装方法

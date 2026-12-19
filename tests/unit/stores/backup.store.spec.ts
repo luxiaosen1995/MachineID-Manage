@@ -66,7 +66,11 @@ describe('Backup store', () => {
     expect(store.backupCount).toBe(1);
     expect(store.backups[0].valid).toBe(true);
     expect(store.backups[0].equalsCurrent).toBe(true);
-    expect(store.formattedBackups[0].formattedDate).toMatch(/^2023-11-15/);
+    // The display timezone depends on the host (local: Asia/Shanghai, CI: UTC);
+    // assert the stable format rather than a machine-specific calendar date.
+    expect(store.formattedBackups[0].formattedDate).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+    );
   });
 
   it('creates a new snapshot every time and never passes a force flag', async () => {
