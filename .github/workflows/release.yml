@@ -34,6 +34,9 @@ jobs:
           npm ci
           cargo fetch
 
+      - name: Frontend Build for Tauri Context
+        run: npm run build
+
       - name: Rust Format Check
         run: |
           cargo fmt --all -- --check
@@ -47,9 +50,6 @@ jobs:
 
       - name: ESLint
         run: npm run lint
-
-      - name: Frontend Build
-        run: npm run build
 
   # 安全审计：失败会阻止发布。
   security-audit:
@@ -94,6 +94,9 @@ jobs:
         run: |
           npm ci
           cargo fetch
+
+      - name: Frontend Build for Tauri Context
+        run: npm run build
 
       - name: Run Frontend Tests
         run: npm test
