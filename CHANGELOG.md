@@ -11,15 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Transactional MachineGuid replacement/restoration with verified raw registry snapshots, SHA-256 checks, write-ahead operation journal, readback confirmation and compensating rollback.
 - Crash recovery on startup with explicit `committed`, `rolledBack`, `inconsistent` and interrupted states.
 - Backend-issued single-use randomized GUID previews, immutable backup notes, export/import, and `--restore <record-id>` command-line recovery.
+- Local HMAC-SHA256 authentication for every new backup record, with a random 256-bit key stored only as a DPAPI-protected `integrity.key`.
+- Least-privilege `--elevated-helper` mode: one signed five-minute request per confirmed write, validated against the original value and signed preimage before touching HKLM.
+- CLI modes `--backup`, `--generate`, `--replace <guid>` in addition to `--restore`, using the same transaction core.
 - Rust registry abstraction and failure-injection tests; Playwright browser smoke and blocking CI gates.
 
 ### Changed
 - Normal data storage now defaults to `%LOCALAPPDATA%\\MachineID-Manage\\data`; portable mode requires an explicit `portable.mode` marker.
 - Removed the unused second DDD architecture and stale BDD/placeholder tests; unified the Rust↔TypeScript camelCase contract with a shared serialization fixture.
 - Switched to flat ESLint config, made quality/security/test jobs blocking, and removed the unused Tauri shell plugin and permission.
+- The UI no longer restarts itself as administrator; normal-privilege UI requests a single UAC helper operation, while backend privileges remain the final authority.
+- Upgraded vulnerable npm/Rust transitive dependencies so `npm audit --audit-level=high` and `cargo audit` pass.
 
 ### Security
-- Removed the tracked machine GUID backup file from the current tree. The previously committed history still requires a coordinated history purge.
+- Removed the tracked machine GUID backup file from the current tree and rewrote the public history to purge the blob from reachable branches/tags; all tags were rewritten.
 
 ## [1.4.0] - 2026-01-28
 

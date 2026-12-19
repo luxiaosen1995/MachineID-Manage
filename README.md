@@ -40,13 +40,15 @@ MachineID-Manage is a Windows machine code management tool built with **Rust + T
 
 MachineID-Manage treats `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` as a transaction, not a single overwrite.
 
-- **Verified raw snapshot before every write.** The original value type and exact registry bytes are saved in `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`. The write is aborted if the snapshot cannot be saved and verified by SHA-256.
+- **Verified raw snapshot before every write.** The original value type and exact registry bytes are saved in `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`. The write is aborted if the snapshot cannot be saved and verified by SHA-256 and a local HMAC-SHA256.
+- **Locally authenticated backups.** A random 256-bit HMAC key is stored only as a DPAPI-protected blob in `integrity.key`; modifying a backup and recomputing its plain SHA-256 is insufficient. A corrupt key file is never silently replaced. Imported transport bundles are SHA-validated and re-signed with this installation's key before they can be used.
 - **Journaled replacement.** `Prepared → WriteAttempted → Committed` covers the operation. A failed readback rolls back to the exact original raw value; an unconfirmed rollback is reported as `inconsistent`, never as an ordinary failure.
 - **Accurate outcomes.** `committed`, `rolledBack`, `inconsistent`, and `interrupted` are distinct. Post-write history cleanup can never turn a confirmed registry write into a failure. A fresh preimage is taken for every operation, even when that GUID was previously backed up.
 - **Backend-only random generation.** UUID v4 values come from the Rust `OsRng`; the preview is stored server-side with a five-minute expiry and single-use ID. The frontend never falls back to generating its own target.
 - **Crash recovery.** If the app stops mid-operation, the next start compares the journal with the original, target, and current value. Unknown states lock further writes and show the backup ID instead of guessing.
 - **Portable storage is opt-in.** Normal installs keep data in the per-user `%LOCALAPPDATA%` directory. A portable build uses the adjacent `.data` directory only when `portable.mode` exists beside the executable.
-- **Independent recovery and export.** Backups can be exported/imported with per-record integrity checks. The same Rust core is available from the command line: `machineid-manage.exe --restore <backup-record-id>`.
+- **Least-privilege elevation.** The UI stays at normal user privilege. On a confirmed write it launches the same executable in `--elevated-helper` mode for one signed, short-lived request; the helper validates the request HMAC, canonical registry location, original value, and signed backup before changing anything, then exits. Cancelling UAC changes nothing.
+- **Independent recovery and export.** Backups can be exported/imported with per-record integrity checks. The same Rust core is available from the command line: `machineid-manage.exe --restore <backup-record-id>`, plus `--backup`, `--generate`, and `--replace <guid>` for automation and recovery.
 
 ### Scope of “lossless restore”
 

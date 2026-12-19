@@ -208,19 +208,6 @@ export const useMachineIdStore = defineStore('machineId', () => {
     }
   }
 
-  async function restartAsAdmin(): Promise<OperationResult<void>> {
-    try {
-      const result = await invoke<{ success: boolean; message: string; error?: string }>(
-        'restart_as_admin_command'
-      );
-      return result.success
-        ? { success: true, message: result.message }
-        : { success: false, error: result.error || '重启失败' };
-    } catch (caught) {
-      return { success: false, error: caught instanceof Error ? caught.message : String(caught) };
-    }
-  }
-
   async function copyToClipboard(): Promise<boolean> {
     if (!currentGuid.value) return false;
     try {
@@ -288,7 +275,6 @@ export const useMachineIdStore = defineStore('machineId', () => {
     writeMachineId,
     generateRandomMachineId,
     previewRandomGuid,
-    restartAsAdmin,
     copyToClipboard,
     getAppVersion,
     checkRecovery,

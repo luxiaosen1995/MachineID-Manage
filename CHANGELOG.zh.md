@@ -11,15 +11,20 @@
 - 机器码替换/恢复事务：写前保存并校验原始注册表快照（SHA-256）、操作日志、读回确认与补偿回滚。
 - 启动崩溃恢复，明确区分 `committed`、`rolledBack`、`inconsistent` 与中断状态。
 - 后端签发的一次性随机 GUID 预览、不可变备份备注、导入导出，以及 `--restore <记录 ID>` 命令行恢复。
+- 每条新备份增加本地 HMAC-SHA256 认证；随机 256 位密钥仅以受 DPAPI 保护的 `integrity.key` 密文保存。
+- 最小权限 `--elevated-helper`：每次确认写入只接受一条五分钟有效的签名请求，并校验原值与已签名快照后才访问 HKLM。
+- 新增 `--backup`、`--generate`、`--replace <GUID>` 命令行模式，与 `--restore` 共用同一事务核心。
 - Rust 注册表抽象与故障注入测试；Playwright 浏览器冒烟测试与阻断式 CI。
 
 ### 变更
 - 普通安装的数据目录改为 `%LOCALAPPDATA%\\MachineID-Manage\\data`；便携模式必须存在显式 `portable.mode` 标记。
 - 删除未使用的第二套 DDD 分层、失效 BDD 和空转测试；通过共享序列化夹具统一 Rust↔TypeScript 的 camelCase 契约。
 - 改用 ESLint flat config，质量/安全/测试任务改为阻断发布，移除未使用的 Tauri shell 插件及权限。
+- 主界面不再以管理员身份重启，普通权限界面只为单次写入弹出 UAC helper；后台仍会再次校验权限。
+- 升级存在漏洞的 npm/Rust 传递依赖，使 `npm audit --audit-level=high` 与 `cargo audit` 通过。
 
 ### 安全
-- 从当前代码树删除被跟踪的机器码备份文件；旧提交历史仍需要协调后进行历史清理。
+- 从当前代码树删除被跟踪的机器码备份文件，并重写公开历史，将相关 blob 从可达分支与标签中清除；全部标签同步重写。
 
 ## [1.4.0] - 2026-01-28
 

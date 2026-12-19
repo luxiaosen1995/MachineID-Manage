@@ -25,6 +25,7 @@ export interface BackupRecord {
   valueType: number;
   rawDataHex: string;
   sha256: string;
+  hmacSha256?: string;
   appVersion: string;
 }
 

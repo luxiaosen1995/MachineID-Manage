@@ -3,17 +3,17 @@
 use std::path::Path;
 
 use serde::Serialize;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use crate::machine_id::{service, BackupError};
 use crate::model::{
     BackupListItem, PendingPreview, RecoveryReport, TransactionOutcome, TransactionStatus,
 };
-use crate::platform::permissions::{
-    check_admin_permissions, check_restart_state, request_elevation, RestartResult,
-};
+use crate::platform::permissions::check_admin_permissions;
 use crate::storage::{ExportResult, ImportResult};
 
+mod helper;
+mod integrity;
 mod machine_id;
 mod model;
 mod platform;
@@ -21,37 +21,7 @@ mod registry;
 mod storage;
 
 fn sanitize_error_for_user(error: &BackupError) -> String {
-    match error {
-        BackupError::InsufficientPermissions => {
-            "权限不足，需要管理员权限才能执行此操作".to_string()
-        }
-        BackupError::InvalidGuidFormat(_) => "GUID 格式无效，请检查输入".to_string(),
-        BackupError::NotFound => "未找到 MachineGuid，系统可能尚未初始化".to_string(),
-        BackupError::BackupNotFound(_) => "指定的备份不存在".to_string(),
-        BackupError::RegistryWriteError(_) => "注册表写入失败，请检查权限或系统状态".to_string(),
-        BackupError::RegistryError(_) => "注册表读取失败，请检查系统状态".to_string(),
-        BackupError::StorageError(_) => {
-            "存储操作失败，请检查磁盘空间和当前用户数据目录权限".to_string()
-        }
-        BackupError::InvalidBackup(_) => "备份无效或已损坏，已拒绝该操作".to_string(),
-        BackupError::UnsupportedOriginal(_) => {
-            "当前 MachineGuid 不是标准 REG_SZ 格式，无法安全替换".to_string()
-        }
-        BackupError::TargetSameAsCurrent => "目标机器码与当前值相同".to_string(),
-        BackupError::SourceChanged => {
-            "检测到 MachineGuid 已被其他程序修改，操作已中止且未覆盖".to_string()
-        }
-        BackupError::PreviewExpired => "生成的 GUID 预览已过期，请重新生成".to_string(),
-        BackupError::PreviewNotFound => "预览不存在或已被使用，请重新生成".to_string(),
-        BackupError::OperationBusy => "另一个机器码操作正在进行，请稍后重试".to_string(),
-        BackupError::PendingRecovery(_) => {
-            "检测到未完成或状态不一致的操作，请先处理恢复提示".to_string()
-        }
-        BackupError::LastSafetyBackup => {
-            "这是当前机器码最后一份安全备份，请确认后再删除或先导出".to_string()
-        }
-        BackupError::UnsupportedPlatform => "当前操作系统不支持此功能".to_string(),
-    }
+    error.user_message()
 }
 
 fn command_error(error: BackupError) -> String {
@@ -249,72 +219,6 @@ fn check_permission_command() -> Result<PermissionCheckResponse, String> {
     })
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RestartAsAdminResponse {
-    success: bool,
-    message: String,
-    platform: String,
-    error: Option<String>,
-}
-
-#[tauri::command]
-fn restart_as_admin_command() -> Result<RestartAsAdminResponse, String> {
-    info!("收到以管理员权限重启请求");
-    match request_elevation() {
-        Ok(RestartResult {
-            success,
-            message,
-            platform,
-        }) => Ok(RestartAsAdminResponse {
-            success,
-            message,
-            platform,
-            error: None,
-        }),
-        Err(error) => {
-            let error_msg = error.to_string();
-            error!("重启请求失败: {}", error_msg);
-            Ok(RestartAsAdminResponse {
-                success: false,
-                message: "重启失败".to_string(),
-                platform: std::env::consts::OS.to_string(),
-                error: Some(error_msg),
-            })
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RestartStateResponse {
-    was_restarted: bool,
-    timestamp: Option<u64>,
-    platform: Option<String>,
-}
-
-#[tauri::command]
-fn check_restart_state_command() -> Result<RestartStateResponse, String> {
-    match check_restart_state() {
-        Some(state) => Ok(RestartStateResponse {
-            was_restarted: state
-                .get("was_restarted")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false),
-            timestamp: state.get("timestamp").and_then(|value| value.as_u64()),
-            platform: state
-                .get("platform")
-                .and_then(|value| value.as_str())
-                .map(str::to_string),
-        }),
-        None => Ok(RestartStateResponse {
-            was_restarted: false,
-            timestamp: None,
-            platform: None,
-        }),
-    }
-}
-
 #[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -393,10 +297,22 @@ fn import_backups_command(path: String) -> Result<ImportResponse, String> {
 }
 
 fn run_cli_restore(record_id: &str) -> i32 {
-    match service().and_then(|app| app.restore_backup(record_id)) {
+    print_cli_outcome(
+        service().and_then(|app| app.restore_backup(record_id)),
+        "恢复",
+    )
+}
+
+fn print_cli_outcome(result: Result<TransactionOutcome, BackupError>, action: &str) -> i32 {
+    match result {
         Ok(outcome) => {
             println!("status: {:?}", outcome.status);
+            println!("previousGuid: {}", outcome.previous_guid);
+            println!("newGuid: {}", outcome.new_guid);
             println!("message: {}", outcome.message);
+            for warning in &outcome.warnings {
+                println!("warning: {warning}");
+            }
             if outcome.success && outcome.status == TransactionStatus::Committed {
                 0
             } else {
@@ -404,10 +320,47 @@ fn run_cli_restore(record_id: &str) -> i32 {
             }
         }
         Err(error) => {
-            eprintln!("恢复失败: {}", error);
+            eprintln!("{action}失败: {}", error);
+            eprintln!("userMessage: {}", error.user_message());
             1
         }
     }
+}
+
+fn run_cli_backup(description: Option<String>) -> i32 {
+    match service().and_then(|app| app.create_manual_backup(description)) {
+        Ok(item) => {
+            println!("backupId: {}", item.record.id);
+            println!("guid: {}", item.record.guid);
+            println!("sha256: {}", item.record.sha256);
+            0
+        }
+        Err(error) => {
+            eprintln!("备份失败: {}", error);
+            1
+        }
+    }
+}
+
+fn run_cli_replace(guid: &str, description: Option<String>) -> i32 {
+    print_cli_outcome(
+        service().and_then(|app| app.write_machine_guid(guid, description)),
+        "替换",
+    )
+}
+
+fn run_cli_generate(description: Option<String>) -> i32 {
+    let result = service().and_then(|app| {
+        let preview = app.preview_random_guid()?;
+        app.generate_from_preview(&preview.preview_id, description)
+    });
+    print_cli_outcome(result, "随机生成")
+}
+
+fn print_cli_usage() {
+    eprintln!(
+        "用法:\n  MachineID-Manage --restore <备份记录 ID>\n  MachineID-Manage --backup [描述]\n  MachineID-Manage --replace <GUID> [描述]\n  MachineID-Manage --generate [描述]"
+    );
 }
 
 fn main() {
@@ -416,19 +369,44 @@ fn main() {
         .init();
 
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("--restore") {
-        let Some(record_id) = args.get(2) else {
-            eprintln!("用法: MachineID-Manage --restore <backup-record-id>");
+    if args.get(1).map(String::as_str) == Some("--elevated-helper") {
+        let Some(request_path) = args.get(2) else {
+            eprintln!("缺少提权请求文件");
             std::process::exit(64);
         };
-        let code = run_cli_restore(record_id);
+        let code = helper::run_helper_from_path(Path::new(request_path));
         std::process::exit(code);
     }
 
-    info!("MachineID-Manage v{} 启动", env!("CARGO_PKG_VERSION"));
-    if let Some(state) = check_restart_state() {
-        info!("检测到上一次提权重启状态: {:?}", state);
+    match args.get(1).map(String::as_str) {
+        Some("--restore") => {
+            let Some(record_id) = args.get(2) else {
+                print_cli_usage();
+                std::process::exit(64);
+            };
+            std::process::exit(run_cli_restore(record_id));
+        }
+        Some("--backup") => {
+            std::process::exit(run_cli_backup(args.get(2).cloned()));
+        }
+        Some("--replace") => {
+            let Some(guid) = args.get(2) else {
+                print_cli_usage();
+                std::process::exit(64);
+            };
+            std::process::exit(run_cli_replace(guid, args.get(3).cloned()));
+        }
+        Some("--generate") => {
+            std::process::exit(run_cli_generate(args.get(2).cloned()));
+        }
+        Some("--help" | "-h") => {
+            print_cli_usage();
+            std::process::exit(0);
+        }
+        _ => {}
     }
+
+    info!("MachineID-Manage v{} 启动", env!("CARGO_PKG_VERSION"));
     if let Err(error) = service().and_then(|app| app.recover_pending()) {
         warn!("启动恢复检查失败: {}", error);
     } else if let Ok(Some(report)) = service().and_then(|app| app.read_recovery_report()) {
@@ -452,8 +430,6 @@ fn main() {
             generate_random_guid_command,
             restore_backup_by_id_command,
             check_permission_command,
-            restart_as_admin_command,
-            check_restart_state_command,
             get_app_version,
             get_recovery_status_command,
             acknowledge_recovery_command,

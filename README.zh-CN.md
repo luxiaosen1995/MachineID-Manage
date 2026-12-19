@@ -40,13 +40,15 @@ MachineID-Manage 是一款基于 **Rust + Tauri 2 + Vue 3** 开发的 Windows �
 
 MachineID-Manage 把对 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` 的写入当作一次事务，而不是单次覆盖。
 
-- **写入前验证原始快照。** 保存原始值类型与注册表精确字节到 `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`；快照未落盘并通过 SHA-256 校验时绝不写注册表。
+- **写入前验证原始快照。** 保存原始值类型与注册表精确字节到 `%LOCALAPPDATA%\MachineID-Manage\data\backups.json`；快照未落盘并通过 SHA-256 与本地 HMAC-SHA256 校验时绝不写注册表。
+- **本地认证备份。** 随机 256 位 HMAC 密钥仅以受 DPAPI 保护的密文保存在 `integrity.key`；攻击者只修改备份并重算普通 SHA-256 不足以通过校验。密钥文件损坏不会被静默替换。外部导入的传输包先做结构/SHA 校验，再用本机密钥重新签名后才能用于恢复。
 - **日志化替换。** `PREPARED → WRITE_ATTEMPTED → COMMITTED` 记录阶段；读回不符合预期会自动回滚到精确原值，回滚也不能确认时返回 `inconsistent`，不会伪装成普通失败。
 - **结果语义准确。** `committed`、`rolledBack`、`inconsistent`、`interrupted` 明确区分。写后备份或历史记录失败不会把已确认的注册表成功改判为失败；每次操作都会重新抓取当时的前像，不因曾经备份过而跳过。
 - **随机码只由后端生成。** UUID v4 由 Rust `OsRng` 生成；预览由后端保存、五分钟过期且只能消费一次，前端不再自行生成替代目标。
 - **崩溃恢复。** 应用中途停止后，下次启动会对比日志中的原值、目标值和实际值；无法判断时锁定写入并展示备份 ID，不替用户猜测覆盖。
 - **便携模式显式开启。** 普通安装使用当前用户的 `%LOCALAPPDATA%` 目录；只有可执行文件旁存在 `portable.mode` 时才使用同目录 `.data`。
-- **独立恢复与导出。** 备份可带逐条校验信息导出/导入；同一 Rust 核心提供命令行恢复入口：`machineid-manage.exe --restore <备份记录 ID>`。
+- **最小权限提权。** 主界面始终保持普通用户权限。确认写入时只以 `--elevated-helper` 模式启动同一可执行文件处理一次带签名的短时请求；助手校验请求 HMAC、注册表固定位置、原值和已签名备份后才写入，完成后立即退出。取消 UAC 不会修改任何内容。
+- **独立恢复与导出。** 备份可带逐条校验信息导出/导入；同一 Rust 核心还提供 `--restore <备份记录 ID>`、`--backup`、`--generate`、`--replace <GUID>` 命令行入口。
 
 ### “无损还原”的范围
 

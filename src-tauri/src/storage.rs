@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::integrity::IntegrityKey;
 use crate::model::{
     now_millis, now_seconds, sha256_hex, BackupError, BackupRecord, OperationJournal,
     RawRegistryValue, RecoveryReport, SCHEMA_VERSION,
@@ -37,6 +38,10 @@ impl DataPaths {
 
     pub fn lock_file(&self) -> PathBuf {
         self.root.join("operation.lock")
+    }
+
+    pub fn integrity_key(&self) -> PathBuf {
+        self.root.join("integrity.key")
     }
 
     pub fn ensure(&self) -> Result<(), BackupError> {
@@ -270,11 +275,15 @@ pub struct ImportResult {
     pub skipped: usize,
 }
 
-pub fn export_bundle(paths: &DataPaths, target: &Path) -> Result<ExportResult, BackupError> {
+pub fn export_bundle(
+    paths: &DataPaths,
+    target: &Path,
+    key: &IntegrityKey,
+) -> Result<ExportResult, BackupError> {
     let store = BackupStore::load(paths)?;
     let mut records = Vec::new();
     for record in store.backups {
-        if record.verify().is_ok() {
+        if key.verify_record(&record).is_ok() {
             records.push(record);
         }
     }
@@ -303,7 +312,11 @@ pub fn export_bundle(paths: &DataPaths, target: &Path) -> Result<ExportResult, B
     })
 }
 
-pub fn import_bundle(paths: &DataPaths, source: &Path) -> Result<ImportResult, BackupError> {
+pub fn import_bundle(
+    paths: &DataPaths,
+    source: &Path,
+    key: &IntegrityKey,
+) -> Result<ImportResult, BackupError> {
     let metadata = fs::metadata(source).map_err(storage_error)?;
     if metadata.len() > MAX_IMPORT_BYTES {
         return Err(BackupError::InvalidBackup(format!(
@@ -324,6 +337,9 @@ pub fn import_bundle(paths: &DataPaths, source: &Path) -> Result<ImportResult, B
         return Err(BackupError::InvalidBackup("导入文件不包含备份记录".into()));
     }
     for record in &bundle.records {
+        // Transport bundles can come from another installation whose HMAC key
+        // is unavailable. Validate structure/plain digest here and re-sign with
+        // this installation's protected key before persisting.
         record.verify()?;
     }
     let mut seen = HashSet::new();
@@ -340,8 +356,9 @@ pub fn import_bundle(paths: &DataPaths, source: &Path) -> Result<ImportResult, B
     let mut imported = 0usize;
     let mut skipped = 0usize;
     for record in bundle.records {
+        let re_signed = key.sign_record(record.clone())?;
         match store.find(&record.id) {
-            Some(existing) if existing == &record => {
+            Some(existing) if same_signed_content(existing, &record) => {
                 skipped += 1;
             }
             Some(_) => {
@@ -354,7 +371,7 @@ pub fn import_bundle(paths: &DataPaths, source: &Path) -> Result<ImportResult, B
                 if let Some(note) = bundle.notes.get(&record.id) {
                     store.notes.insert(record.id.clone(), note.clone());
                 }
-                store.backups.push(record);
+                store.backups.push(re_signed);
                 imported += 1;
             }
         }
@@ -367,6 +384,14 @@ pub fn import_bundle(paths: &DataPaths, source: &Path) -> Result<ImportResult, B
         imported,
         skipped,
     })
+}
+
+fn same_signed_content(existing: &BackupRecord, incoming: &BackupRecord) -> bool {
+    let mut left = existing.clone();
+    let mut right = incoming.clone();
+    left.hmac_sha256.clear();
+    right.hmac_sha256.clear();
+    left == right
 }
 
 pub fn write_journal(paths: &DataPaths, journal: &OperationJournal) -> Result<(), BackupError> {
@@ -429,7 +454,11 @@ struct LegacyBackup {
 /// Import the v2.2.0 `.data/backups.json` format once into the per-user
 /// schema. The legacy file is left in place; the original bytes are rebuilt
 /// from the stored GUID string and protected by a new checksum.
-pub fn migrate_legacy_backups(legacy_path: &Path, paths: &DataPaths) -> Result<usize, BackupError> {
+pub fn migrate_legacy_backups(
+    legacy_path: &Path,
+    paths: &DataPaths,
+    key: &IntegrityKey,
+) -> Result<usize, BackupError> {
     if !legacy_path.exists() {
         return Ok(0);
     }
@@ -475,7 +504,7 @@ pub fn migrate_legacy_backups(legacy_path: &Path, paths: &DataPaths) -> Result<u
         } else {
             old.source
         };
-        record.sha256 = record.compute_sha256()?;
+        let record = key.sign_record(record)?;
         if let Some(note) = old.description.filter(|note| !note.trim().is_empty()) {
             store
                 .notes

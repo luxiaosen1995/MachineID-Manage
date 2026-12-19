@@ -13,7 +13,7 @@ async function installIpcMock(page: Page) {
           case 'check_permission_command':
             return {
               success: true,
-              hasPermission: true,
+              hasPermission: false,
               method: 'registry_write',
               errorType: null,
               errorMessage: null,
@@ -92,7 +92,7 @@ test('manual backup persists a verified item and surfaces the real AlertDialog',
   await expect(page.getByText('手动快照')).toBeVisible();
 });
 
-test('custom replacement validates locally then uses backend preview contract for generated GUID', async ({ page }) => {
+test('unprivileged UI still validates and uses backend preview; helper only runs on backend write', async ({ page }) => {
   await page.getByRole('button', { name: '自定义替换' }).click();
   await expect(page.getByRole('heading', { name: '自定义替换 MachineGuid' })).toBeVisible();
   const input = page.locator('input[maxlength="36"]');

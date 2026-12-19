@@ -86,7 +86,7 @@ describe('UI shell reflects real stores', () => {
     expect(wrapper.text()).toContain('普通用户');
 
     const dialog = useDialogStore();
-    vi.spyOn(dialog, 'showConfirm').mockResolvedValue(false);
+    const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
     mockedInvoke.mockResolvedValueOnce({
       success: true,
       hasPermission: false,
@@ -98,6 +98,7 @@ describe('UI shell reflects real stores', () => {
     await wrapper.trigger('click');
     await flushPromises();
     expect(mockedInvoke).toHaveBeenCalledWith('check_permission_command');
+    expect(showSuccess).toHaveBeenCalledWith('需要时再提权', expect.stringContaining('UAC'));
 
     machine.permissionError = '检测异常';
     await nextTick();

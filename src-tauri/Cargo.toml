@@ -20,13 +20,14 @@ thiserror.workspace = true
 rand = "0.8"
 lazy_static = "1.4"
 sha2 = "0.10"
+hmac = "0.12"
 fs2 = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows = { version = "0.52", features = ["Win32_UI_Shell", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+windows = { version = "0.52", features = ["Win32_UI_Shell", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_Security_Cryptography"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

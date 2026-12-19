@@ -2,6 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::integrity::IntegrityKey;
 pub use crate::model::BackupError;
 use crate::model::{
     canonical_guid, generate_random_guid, now_millis, validate_new_target, BackupListItem,
@@ -43,15 +44,23 @@ impl Drop for OperationGuard<'_> {
 pub struct MachineIdService {
     registry: Arc<dyn RegistryBackend>,
     paths: DataPaths,
+    integrity: IntegrityKey,
+    allow_elevation: bool,
     operation_lock: Mutex<()>,
     pending_preview: Mutex<Option<PendingPreview>>,
 }
 
 impl MachineIdService {
-    pub fn new(registry: Arc<dyn RegistryBackend>, paths: DataPaths) -> Self {
+    pub fn new(
+        registry: Arc<dyn RegistryBackend>,
+        paths: DataPaths,
+        integrity: IntegrityKey,
+    ) -> Self {
         Self {
             registry,
             paths,
+            integrity,
+            allow_elevation: false,
             operation_lock: Mutex::new(()),
             pending_preview: Mutex::new(None),
         }
@@ -60,21 +69,32 @@ impl MachineIdService {
     pub fn new_default() -> Result<Self, BackupError> {
         let paths = DataPaths::at(crate::storage::default_data_root()?);
         paths.ensure()?;
+        let (integrity, _key_created) = IntegrityKey::load_or_create(&paths.integrity_key())?;
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 let legacy = dir.join(".data").join("backups.json");
                 if legacy.exists() {
                     // Best-effort one-time import; a corrupt legacy file must
                     // never prevent the new per-user store from opening.
-                    let _ = crate::storage::migrate_legacy_backups(&legacy, &paths);
+                    let _ = crate::storage::migrate_legacy_backups(&legacy, &paths, &integrity);
                 }
             }
         }
-        Ok(Self::new(default_registry(), paths))
+        let mut service = Self::new(default_registry(), paths, integrity);
+        service.allow_elevation = true;
+        Ok(service)
     }
 
     fn storage_error(error: std::io::Error, context: &str) -> BackupError {
         BackupError::StorageError(format!("{context}: {error}"))
+    }
+
+    pub fn data_paths(&self) -> &DataPaths {
+        &self.paths
+    }
+
+    pub fn integrity_key(&self) -> &IntegrityKey {
+        &self.integrity
     }
 
     fn lock_operation(&self) -> Result<OperationGuard<'_>, BackupError> {
@@ -101,7 +121,7 @@ impl MachineIdService {
         let note = BackupStore::load(&self.paths)
             .ok()
             .and_then(|store| store.notes.get(&record.id).cloned());
-        let verification = record.verify();
+        let verification = self.integrity.verify_record(record);
         let valid = verification.is_ok();
         let equals_current = valid && current_guid == Some(record.guid.as_str());
         BackupListItem {
@@ -120,7 +140,7 @@ impl MachineIdService {
         description: Option<&str>,
         current_guid: Option<&str>,
     ) -> Result<BackupListItem, BackupError> {
-        record.verify()?;
+        self.integrity.verify_record(record)?;
         let mut store = BackupStore::load(&self.paths)?;
         if let Some(existing) = store.find(&record.id) {
             if existing == record {
@@ -142,7 +162,7 @@ impl MachineIdService {
         let saved = reloaded
             .find(&record.id)
             .ok_or_else(|| BackupError::InvalidBackup("备份写入后无法在库中找到".into()))?;
-        saved.verify()?;
+        self.integrity.verify_record(saved)?;
         Ok(self.item_for(saved, current_guid))
     }
 
@@ -210,10 +230,23 @@ impl MachineIdService {
         preview_id: &str,
         description: Option<String>,
     ) -> Result<TransactionOutcome, BackupError> {
-        let guard = self.lock_operation()?;
         let preview = self.consume_preview(preview_id)?;
         let target_normalized = validate_new_target(&preview.guid)?;
         let target = RawRegistryValue::from_guid(&target_normalized);
+        match self.registry.check_write_access() {
+            Ok(()) => {}
+            Err(BackupError::InsufficientPermissions) if self.allow_elevation => {
+                return crate::helper::run_elevated_operation(
+                    self,
+                    OperationKind::Generate,
+                    Some(target_normalized),
+                    None,
+                    description,
+                );
+            }
+            Err(error) => return Err(error),
+        }
+        let guard = self.lock_operation()?;
         self.execute_transaction_locked(
             OperationKind::Generate,
             target,
@@ -239,6 +272,7 @@ impl MachineIdService {
             &value,
             BackupReason::Manual,
         )?;
+        let record = self.integrity.sign_record(record)?;
         self.append_record_locked(&record, description.as_deref(), Some(&guid))
     }
 
@@ -304,11 +338,11 @@ impl MachineIdService {
             .ok()
             .and_then(|value| value.as_guid());
         let candidate = &store.backups[index];
-        let candidate_is_current =
-            candidate.verify().is_ok() && current_guid.as_deref() == Some(candidate.guid.as_str());
+        let candidate_is_current = self.integrity.verify_record(candidate).is_ok()
+            && current_guid.as_deref() == Some(candidate.guid.as_str());
         let remaining_current = store.backups.iter().enumerate().any(|(idx, record)| {
             idx != index
-                && record.verify().is_ok()
+                && self.integrity.verify_record(record).is_ok()
                 && current_guid.as_deref() == Some(record.guid.as_str())
         });
         if !confirm_last && candidate_is_current && !remaining_current {
@@ -322,7 +356,12 @@ impl MachineIdService {
     pub fn clear_all_backups(&self, confirm_last: bool) -> Result<(), BackupError> {
         let _guard = self.lock_operation()?;
         let mut store = BackupStore::load(&self.paths)?;
-        if !confirm_last && store.backups.iter().any(|record| record.verify().is_ok()) {
+        if !confirm_last
+            && store
+                .backups
+                .iter()
+                .any(|record| self.integrity.verify_record(record).is_ok())
+        {
             return Err(BackupError::LastSafetyBackup);
         }
         store.backups.clear();
@@ -337,12 +376,12 @@ impl MachineIdService {
                 "导出目标不能覆盖备份库本身".into(),
             ));
         }
-        export_bundle(&self.paths, target)
+        export_bundle(&self.paths, target, &self.integrity)
     }
 
     pub fn import_backups(&self, source: &Path) -> Result<ImportResult, BackupError> {
         let _guard = self.lock_operation()?;
-        import_bundle(&self.paths, source)
+        import_bundle(&self.paths, source, &self.integrity)
     }
 
     pub fn write_machine_guid(
@@ -351,6 +390,19 @@ impl MachineIdService {
         description: Option<String>,
     ) -> Result<TransactionOutcome, BackupError> {
         let target_normalized = validate_new_target(new_guid)?;
+        match self.registry.check_write_access() {
+            Ok(()) => {}
+            Err(BackupError::InsufficientPermissions) if self.allow_elevation => {
+                return crate::helper::run_elevated_operation(
+                    self,
+                    OperationKind::Replace,
+                    Some(target_normalized),
+                    None,
+                    description,
+                );
+            }
+            Err(error) => return Err(error),
+        }
         let guard = self.lock_operation()?;
         self.execute_transaction_locked(
             OperationKind::Replace,
@@ -362,12 +414,25 @@ impl MachineIdService {
     }
 
     pub fn restore_backup(&self, id: &str) -> Result<TransactionOutcome, BackupError> {
+        match self.registry.check_write_access() {
+            Ok(()) => {}
+            Err(BackupError::InsufficientPermissions) if self.allow_elevation => {
+                return crate::helper::run_elevated_operation(
+                    self,
+                    OperationKind::Restore,
+                    None,
+                    Some(id.to_string()),
+                    None,
+                );
+            }
+            Err(error) => return Err(error),
+        }
         let guard = self.lock_operation()?;
         let store = BackupStore::load(&self.paths)?;
         let record = store
             .find(id)
             .ok_or_else(|| BackupError::BackupNotFound(id.to_string()))?;
-        record.verify()?;
+        self.integrity.verify_record(record)?;
         let target = record.raw_value()?;
         let target_normalized = canonical_guid(&record.guid)?;
         self.execute_transaction_locked(
@@ -410,6 +475,7 @@ impl MachineIdService {
             &original,
             kind.pre_reason(),
         )?;
+        let pre_record = self.integrity.sign_record(pre_record)?;
         let pre_item = self.append_record_locked(
             &pre_record,
             description.as_deref(),
@@ -584,7 +650,7 @@ impl MachineIdService {
         let id = format!("{}_post", journal.operation_id);
         let store = BackupStore::load(&self.paths)?;
         if let Some(existing) = store.find(&id) {
-            existing.verify()?;
+            self.integrity.verify_record(existing)?;
             if journal.post_backup_id.as_deref() != Some(id.as_str()) {
                 journal.post_backup_id = Some(id.clone());
                 journal.updated_at = now_millis();
@@ -598,6 +664,7 @@ impl MachineIdService {
             &journal.target,
             journal.kind.post_reason(),
         )?;
+        let record = self.integrity.sign_record(record)?;
         self.append_record_locked(&record, None, Some(&journal.target_guid))?;
         journal.post_backup_id = Some(id);
         journal.updated_at = now_millis();
@@ -707,8 +774,11 @@ mod tests {
     fn setup(initial: Option<&str>) -> (TempDir, MachineIdService, Arc<FakeRegistry>) {
         let dir = TempDir::new().unwrap();
         let registry = Arc::new(FakeRegistry::new(initial));
-        let service =
-            MachineIdService::new(registry.clone(), DataPaths::at(dir.path().join("data")));
+        let service = MachineIdService::new(
+            registry.clone(),
+            DataPaths::at(dir.path().join("data")),
+            IntegrityKey::test_key(),
+        );
         (dir, service, registry)
     }
 
@@ -916,7 +986,11 @@ mod tests {
             inner: fake.clone(),
             backups_path: backups_path.clone(),
         });
-        let service = MachineIdService::new(registry, DataPaths::at(dir.path().join("data")));
+        let service = MachineIdService::new(
+            registry,
+            DataPaths::at(dir.path().join("data")),
+            IntegrityKey::test_key(),
+        );
         let outcome = service.write_machine_guid(B, None).unwrap();
         assert!(outcome.success);
         assert_eq!(outcome.status, TransactionStatus::Committed);
@@ -1098,18 +1172,19 @@ mod tests {
         )
         .unwrap();
         let paths = DataPaths::at(dir.path().join("new-data"));
-        assert_eq!(migrate_legacy_backups(&legacy, &paths).unwrap(), 1);
+        let key = IntegrityKey::test_key();
+        assert_eq!(migrate_legacy_backups(&legacy, &paths, &key).unwrap(), 1);
         let store = BackupStore::load(&paths).unwrap();
         assert_eq!(store.backups.len(), 1);
         let record = &store.backups[0];
-        record.verify().unwrap();
+        key.verify_record(record).unwrap();
         assert_eq!(record.timestamp, 1_700_000_000);
         assert_eq!(record.raw_value().unwrap(), RawRegistryValue::from_guid(A));
         assert_eq!(
             store.notes.get(&record.id).map(String::as_str),
             Some("旧版备份")
         );
-        assert_eq!(migrate_legacy_backups(&legacy, &paths).unwrap(), 0);
+        assert_eq!(migrate_legacy_backups(&legacy, &paths, &key).unwrap(), 0);
         assert_eq!(BackupStore::load(&paths).unwrap().backups.len(), 1);
     }
 
@@ -1214,8 +1289,11 @@ mod tests {
     fn a_second_operation_handle_is_rejected_while_lock_is_held() {
         let (_dir, service, registry) = setup(Some(A));
         let _guard = service.lock_operation().unwrap();
-        let second =
-            MachineIdService::new(registry.clone(), DataPaths::at(service.paths.root.clone()));
+        let second = MachineIdService::new(
+            registry.clone(),
+            DataPaths::at(service.paths.root.clone()),
+            IntegrityKey::test_key(),
+        );
         let result = second.create_manual_backup(None);
         assert!(matches!(result, Err(BackupError::OperationBusy)));
         assert!(service.list_backups().unwrap().is_empty());

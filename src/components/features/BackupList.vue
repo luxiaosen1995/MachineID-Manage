@@ -172,7 +172,6 @@ const dialogStore = useDialogStore();
 const machineIdStore = useMachineIdStore();
 
 const { formattedBackups, hasBackups, backupCount, selectedBackupId, backups, isLoading } = storeToRefs(backupStore);
-const { canModify } = storeToRefs(machineIdStore);
 
 const editingBackupId = ref<string | null>(null);
 const editingDescription = ref('');
@@ -224,24 +223,6 @@ async function copyGuid(guid: string) {
 }
 
 async function handleRestore(backup: BackupItem) {
-  if (!canModify.value) {
-    const confirmed = await dialogStore.showConfirm({
-      title: '需要管理员权限',
-      message: '恢复备份需要管理员权限。是否以管理员身份重启程序？',
-      confirmText: '是，重启程序',
-      cancelText: '取消',
-      variant: 'default',
-      type: 'permission',
-    });
-    if (confirmed) {
-      const result = await machineIdStore.restartAsAdmin();
-      if (!result.success) {
-        await dialogStore.showError('重启失败', result.error || '无法以管理员身份重启程序');
-      }
-    }
-    return;
-  }
-
   if (!backup.valid || !backup.restorable) {
     await dialogStore.showError('不能恢复', '该备份未通过完整性校验，请从另一份有效备份恢复');
     return;

@@ -178,4 +178,47 @@ describe('Backup store', () => {
     expect(store.error).toContain('IPC down');
     expect(store.backups).toEqual([]);
   });
+
+  it('normalizes non-Error failures and clears a selected id that disappeared', async () => {
+    const store = useBackupStore();
+    store.selectedBackupId = 'missing';
+    mockedInvoke.mockResolvedValueOnce({ success: true, backups: [], count: 0 });
+    await store.loadBackups();
+    expect(store.selectedBackupId).toBeNull();
+
+    mockedInvoke.mockRejectedValueOnce('字符串错误');
+    expect((await store.createBackup()).error).toBe('字符串错误');
+    mockedInvoke.mockRejectedValueOnce(undefined);
+    expect((await store.createBackup('没有详情')).success).toBe(false);
+    expect(store.error).toBeTruthy();
+  });
+
+  it('delete clears the selected item and update tolerates an unknown id', async () => {
+    const store = useBackupStore();
+    store.backups = [backup()];
+    store.selectedBackupId = 'op_pre';
+    mockedInvoke.mockResolvedValueOnce({ success: true });
+    await store.deleteBackup('op_pre');
+    expect(store.selectedBackupId).toBeNull();
+    expect(store.backups).toEqual([]);
+
+    const updated = backup({ description: '新' });
+    mockedInvoke.mockResolvedValueOnce({ success: true, backup: updated });
+    const result = await store.updateBackupDescription('unknown', '新');
+    expect(result.success).toBe(true);
+    expect(store.backups).toEqual([]);
+  });
+
+  it('restore failure with empty message uses a safe fallback', async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      success: false,
+      status: 'rolledBack',
+      message: '',
+      warnings: [],
+    });
+    const store = useBackupStore();
+    const result = await store.restoreBackup('op_pre');
+    expect(result.success).toBe(false);
+    expect(store.error).toBe('恢复备份失败');
+  });
 });

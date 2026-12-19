@@ -63,7 +63,7 @@
             当前为普通权限
           </p>
           <p class="text-xs text-amber-400/70 leading-relaxed">
-            修改操作需要管理员权限。点击上方"随机生成"或"自定义替换"按钮可申请提升权限。
+            修改时只会为一次机器码写入弹出 UAC，由窄权限助手完成；不会提升整个界面进程。
           </p>
         </div>
       </div>
@@ -116,32 +116,6 @@ async function handleBackup() {
 }
 
 async function handleGenerate() {
-  if (!canModify.value) {
-    const confirmed = await dialogStore.showConfirm({
-      title: '需要管理员权限',
-      message: '随机生成机器码需要管理员权限。是否以管理员身份重启程序？',
-      confirmText: '是，重启程序',
-      cancelText: '取消',
-      variant: 'default',
-      type: 'permission',
-    });
-
-    if (confirmed) {
-      const result = await machineIdStore.restartAsAdmin();
-      if (result.success) {
-        // 重启请求成功，显示提示信息
-        await dialogStore.showSuccess(
-          '正在重启',
-          '程序将以管理员身份重启，请稍候...'
-        );
-        // 程序将在 500ms 后自动退出，不需要额外操作
-      } else {
-        await dialogStore.showError('重启失败', result.error || '无法以管理员身份重启程序');
-      }
-    }
-    return;
-  }
-
   const confirmed = await dialogStore.showConfirm({
     title: '确认随机生成',
     message: '确定要随机生成新的机器码吗？当前机器码将被替换。',
@@ -157,32 +131,6 @@ async function handleGenerate() {
 }
 
 async function handleReplace() {
-  if (!canModify.value) {
-    const confirmed = await dialogStore.showConfirm({
-      title: '需要管理员权限',
-      message: '自定义替换机器码需要管理员权限。是否以管理员身份重启程序？',
-      confirmText: '是，重启程序',
-      cancelText: '取消',
-      variant: 'default',
-      type: 'permission',
-    });
-
-    if (confirmed) {
-      const result = await machineIdStore.restartAsAdmin();
-      if (result.success) {
-        // 重启请求成功，显示提示信息
-        await dialogStore.showSuccess(
-          '正在重启',
-          '程序将以管理员身份重启，请稍候...'
-        );
-        // 程序将在 500ms 后自动退出，不需要额外操作
-      } else {
-        await dialogStore.showError('重启失败', result.error || '无法以管理员身份重启程序');
-      }
-    }
-    return;
-  }
-
   dialogStore.openReplaceModal();
 }
 </script>

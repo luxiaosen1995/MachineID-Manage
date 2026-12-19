@@ -180,7 +180,6 @@ describe('MachineId store → Rust transaction contract', () => {
     expect((await store.writeMachineId(B)).success).toBe(false);
     expect((await store.previewRandomGuid()).success).toBe(false);
     expect((await store.generateRandomMachineId('x', 'preview_1')).success).toBe(false);
-    expect((await store.restartAsAdmin()).success).toBe(false);
     store.currentGuid = B;
     vi.mocked(writeText).mockRejectedValueOnce(new Error('剪贴板不可用'));
     expect(await store.copyToClipboard()).toBe(false);

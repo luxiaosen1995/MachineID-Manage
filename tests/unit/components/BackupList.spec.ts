@@ -73,7 +73,6 @@ describe('BackupList verified snapshot behavior', () => {
     const dialog = useDialogStore();
     const machine = useMachineIdStore();
     const backups = useBackupStore();
-    machine.hasPermission = true;
     vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
     const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
     const restore = vi.spyOn(backups, 'restoreBackup').mockResolvedValue({
@@ -170,17 +169,20 @@ describe('BackupList verified snapshot behavior', () => {
     }
   );
 
-  it('without admin permission restore asks to elevate instead of calling backend', async () => {
+  it('without admin permission the store still uses the helper-backed restore path', async () => {
     const { wrapper } = mountList([backup()]);
     const dialog = useDialogStore();
-    const machine = useMachineIdStore();
     vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
-    const restart = vi.spyOn(machine, 'restartAsAdmin').mockResolvedValue({
-      success: false,
-      error: 'UAC 已取消',
+    vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    const machine = useMachineIdStore();
+    machine.hasPermission = false;
+    vi.spyOn(machine, 'readMachineId').mockResolvedValue({ success: true });
+    const restore = vi.spyOn(useBackupStore(), 'restoreBackup').mockResolvedValue({
+      success: true,
+      message: '恢复成功',
+      status: 'committed',
+      warnings: [],
     });
-    const showError = vi.spyOn(dialog, 'showError').mockResolvedValue();
-    const restore = vi.spyOn(useBackupStore(), 'restoreBackup');
 
     const button = wrapper
       .findAll('button')
@@ -188,9 +190,7 @@ describe('BackupList verified snapshot behavior', () => {
     await button.trigger('click');
     await flushPromises();
 
-    expect(restart).toHaveBeenCalledTimes(1);
-    expect(restore).not.toHaveBeenCalled();
-    expect(showError).toHaveBeenCalledWith('重启失败', 'UAC 已取消');
+    expect(restore).toHaveBeenCalledWith('op_pre');
   });
 
   it('clear failure keeps items and reports backend error', async () => {

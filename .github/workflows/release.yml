@@ -2,16 +2,11 @@ name: Release Build
 
 on:
   push:
+    branches: [main, master]
     tags:
       - 'v*'
   pull_request:
     branches: [main, master]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version tag (e.g., v2.2.0)'
-        required: true
-        default: 'v2.2.0'
 
 permissions:
   contents: write
@@ -66,6 +61,11 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Install cargo-audit
         run: cargo install cargo-audit
 
@@ -111,7 +111,7 @@ jobs:
   release-windows:
     needs: [quality-check, security-audit, test]
     runs-on: windows-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

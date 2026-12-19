@@ -45,6 +45,8 @@ src-tauri/recovery-report.json
 src-tauri/operation.lock
 src-tauri/*.bak
 src-tauri/.data/
+src-tauri/integrity.key
+src-tauri/helper-requests/
 
 # Project management (Trae beads - task tracking)
 .beads/
@@ -66,6 +68,7 @@ coverage/
 # Playwright
 playwright-report/
 test-results/
+.vitest/
 
 # TypeScript
 *.tsbuildinfo

@@ -66,7 +66,7 @@ const badgeText = computed(() => {
 
 const tooltipText = computed(() => {
   if (isPermissionStale.value && !isLoading.value) {
-    return '点击刷新权限状态';
+    return '点击刷新权限检测状态';
   }
   
   if (permissionError.value) {
@@ -77,7 +77,7 @@ const tooltipText = computed(() => {
     return '当前以管理员身份运行，可以修改注册表';
   }
   
-  return '当前为普通权限，修改操作需要管理员权限';
+  return '当前进程未提升；执行修改时会单独请求 UAC 提权助手';
 });
 
 async function handleClick() {
@@ -91,21 +91,10 @@ async function handleClick() {
       result.error || '无法检测权限状态，请检查系统设置'
     );
   } else if (result.data?.checkSuccess && !result.data?.hasPermission) {
-    const confirmed = await dialogStore.showConfirm({
-      title: '需要管理员权限',
-      message: '当前为普通权限，修改操作需要管理员权限。是否以管理员身份重启程序？',
-      confirmText: '是，重启程序',
-      cancelText: '取消',
-      variant: 'default',
-      type: 'permission',
-    });
-    
-    if (confirmed) {
-      const restartResult = await machineIdStore.restartAsAdmin();
-      if (!restartResult.success) {
-        await dialogStore.showError('重启失败', restartResult.error || '无法以管理员身份重启程序');
-      }
-    }
+    await dialogStore.showSuccess(
+      '需要时再提权',
+      '界面保持普通权限。确认替换或恢复时，只会为一次机器码写入弹出 UAC。'
+    );
   }
 }
 </script>

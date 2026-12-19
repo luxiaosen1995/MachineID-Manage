@@ -64,20 +64,18 @@ describe('ActionPanel real behavior', () => {
     expect(dialog.showSuccess).toHaveBeenCalledWith('备份成功', expect.stringContaining('550E8400'));
   });
 
-  it('clicking generate without permission opens elevation confirmation and calls restart', async () => {
+  it('clicking generate without admin keeps UI unprivileged and opens confirm/modal for helper-backed flow', async () => {
     const dialog = useDialogStore();
-    const machine = useMachineIdStore();
     const confirm = vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
     const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
-    const restart = vi.spyOn(machine, 'restartAsAdmin').mockResolvedValue({ success: true, message: '正在重启' });
     const wrapper = mount(ActionPanel);
 
     const button = wrapper.findAll('button').find((item) => item.text().includes('随机生成'))!;
     await button.trigger('click');
     await flushPromises();
 
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '需要管理员权限' }));
-    expect(restart).toHaveBeenCalledTimes(1);
-    expect(showSuccess).toHaveBeenCalledWith('正在重启', expect.stringContaining('管理员'));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '确认随机生成' }));
+    expect(dialog.generateModalVisible).toBe(true);
+    expect(showSuccess).not.toHaveBeenCalled();
   });
 });

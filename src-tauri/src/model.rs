@@ -8,7 +8,7 @@ pub const MACHINE_GUID_VALUE: &str = "MachineGuid";
 pub const REGISTRY_SOURCE: &str = r"HKLM\SOFTWARE\Microsoft\Cryptography";
 pub const REGISTRY_VIEW: &str = "registry64";
 pub const REG_SZ_TYPE: u32 = 1;
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
@@ -47,6 +47,12 @@ pub enum BackupError {
     #[error("当前系统不支持该功能（仅支持 Windows）")]
     #[allow(dead_code)]
     UnsupportedPlatform,
+    #[error("用户取消了管理员权限提升")]
+    ElevationCancelled,
+    #[error("无法启动管理员提权助手: {0}")]
+    ElevationFailed(String),
+    #[error("提权助手通信失败: {0}")]
+    HelperProtocol(String),
 }
 
 impl BackupError {
@@ -69,6 +75,48 @@ impl BackupError {
             Self::PendingRecovery(_) => "pendingRecovery",
             Self::LastSafetyBackup => "lastSafetyBackup",
             Self::UnsupportedPlatform => "unsupportedPlatform",
+            Self::ElevationCancelled => "elevationCancelled",
+            Self::ElevationFailed(_) => "elevationFailed",
+            Self::HelperProtocol(_) => "helperProtocol",
+        }
+    }
+
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::InsufficientPermissions => "权限不足，需要管理员权限才能执行此操作".to_string(),
+            Self::InvalidGuidFormat(_) => "GUID 格式无效，请检查输入".to_string(),
+            Self::NotFound => "未找到 MachineGuid，系统可能尚未初始化".to_string(),
+            Self::BackupNotFound(_) => "指定的备份不存在".to_string(),
+            Self::RegistryWriteError(_) => "注册表写入失败，请检查权限或系统状态".to_string(),
+            Self::RegistryError(_) => "注册表读取失败，请检查系统状态".to_string(),
+            Self::StorageError(_) => {
+                "存储操作失败，请检查磁盘空间和当前用户数据目录权限".to_string()
+            }
+            Self::InvalidBackup(_) => {
+                "备份无效、已损坏或未通过本地完整性校验，已拒绝该操作".to_string()
+            }
+            Self::UnsupportedOriginal(_) => {
+                "当前 MachineGuid 不是标准 REG_SZ 格式，无法安全替换".to_string()
+            }
+            Self::TargetSameAsCurrent => "目标机器码与当前值相同".to_string(),
+            Self::SourceChanged => {
+                "检测到 MachineGuid 已被其他程序修改，操作已中止且未覆盖".to_string()
+            }
+            Self::PreviewExpired => "生成的 GUID 预览已过期，请重新生成".to_string(),
+            Self::PreviewNotFound => "预览不存在或已被使用，请重新生成".to_string(),
+            Self::OperationBusy => "另一个机器码操作正在进行，请稍后重试".to_string(),
+            Self::PendingRecovery(_) => {
+                "检测到未完成或状态不一致的操作，请先处理恢复提示".to_string()
+            }
+            Self::LastSafetyBackup => {
+                "这是当前机器码最后一份安全备份，请确认后再删除或先导出".to_string()
+            }
+            Self::UnsupportedPlatform => "当前操作系统不支持此功能".to_string(),
+            Self::ElevationCancelled => "已取消管理员提权，未执行任何修改".to_string(),
+            Self::ElevationFailed(_) => {
+                "无法启动管理员提权助手，请检查系统 UAC 状态后重试".to_string()
+            }
+            Self::HelperProtocol(_) => "提权助手未能完成操作，请重试或查看应用日志".to_string(),
         }
     }
 }
@@ -251,6 +299,8 @@ pub struct BackupRecord {
     pub value_type: u32,
     pub raw_data_hex: String,
     pub sha256: String,
+    #[serde(default)]
+    pub hmac_sha256: String,
     pub app_version: String,
 }
 
@@ -276,6 +326,7 @@ impl BackupRecord {
             value_type: value.value_type,
             raw_data_hex: value.raw_data_hex.clone(),
             sha256: String::new(),
+            hmac_sha256: String::new(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
         };
         record.sha256 = record.compute_sha256()?;
@@ -285,9 +336,19 @@ impl BackupRecord {
     pub fn compute_sha256(&self) -> Result<String, BackupError> {
         let mut copy = self.clone();
         copy.sha256.clear();
+        copy.hmac_sha256.clear();
         let bytes = serde_json::to_vec(&copy)
             .map_err(|error| BackupError::InvalidBackup(format!("序列化失败: {error}")))?;
         Ok(sha256_hex(&bytes))
+    }
+
+    /// Bytes covered by the local HMAC. The HMAC authenticates the digest and
+    /// every persisted field except itself.
+    pub fn hmac_payload(&self) -> Result<Vec<u8>, BackupError> {
+        let mut copy = self.clone();
+        copy.hmac_sha256.clear();
+        serde_json::to_vec(&copy)
+            .map_err(|error| BackupError::InvalidBackup(format!("序列化失败: {error}")))
     }
 
     pub fn verify(&self) -> Result<(), BackupError> {
