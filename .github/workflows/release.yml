@@ -269,7 +269,13 @@ jobs:
           FILES=(release-assets/MachineID-Manage_* release-assets/SHA256SUMS.txt)
           ls -l release-assets
 
-          TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null || true)"
+          # gh prints API error JSON to stdout when the ref is missing; accept only a real commit SHA.
+          TAG_LOOKUP="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null || true)"
+          if [[ "${TAG_LOOKUP}" =~ ^[0-9a-f]{40}$ ]]; then
+            TAG_SHA="${TAG_LOOKUP}"
+          else
+            TAG_SHA=""
+          fi
           if [ -n "${TAG_SHA}" ] && [ "${TAG_SHA}" != "${HEAD_SHA}" ]; then
             echo "::notice::Release tag ${TAG} already points to ${TAG_SHA}, not ${HEAD_SHA}; bump the version to publish these commits. Skipping release."
             exit 0
