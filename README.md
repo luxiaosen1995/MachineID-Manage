@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage — MachineGuid transaction manager for Windows">
+  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage — Windows machine code manager">
 </p>
 
 <div align="center">
@@ -18,13 +18,14 @@
 
 ## 1. What It Is
 
-MachineID-Manage is a Windows desktop tool that reads, backs up, replaces and restores one registry value: `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`. It is built with Rust, Tauri 2 and Vue 3, and it treats every write as a transaction rather than a single overwrite.
+MachineID-Manage is a Windows machine code manager. It lets you save the current machine code, generate a new one, switch to a saved machine code, or restore the original, without editing the registry by hand. The value it manages is Windows `MachineGuid` (`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`), and the app is built with Rust, Tauri 2 and Vue 3.
 
-- Every replace, restore or random generation first saves a fresh, verified snapshot of the current raw value. If that snapshot cannot be written and verified, the registry is not touched.
-- SHA-256 and a local HMAC-SHA256 protect backup records. The 256-bit HMAC key is stored only as a DPAPI-protected blob in `integrity.key`.
-- A write is accepted only after readback confirms the target. Failure triggers rollback to the exact original bytes, and an unconfirmed rollback is reported as `inconsistent`, never disguised as an ordinary failure.
-- The main UI stays at normal user privilege. A confirmed write launches the same executable in `--elevated-helper` mode with one signed, five-minute request; the helper exits after that single operation.
-- The tool deliberately limits its promise to the `MachineGuid` value, its type and registry view. It is not a Windows activation, license or device-fingerprint manager.
+- **Save.** Click Backup to keep the current machine code with an optional note. You can keep several snapshots and export them for safekeeping.
+- **Generate or enter.** Generate a random UUID v4 machine code, or enter a specific GUID when you need one.
+- **Switch or restore.** Pick any saved snapshot to switch back to that machine code, or restore the original value you started with.
+- **Automatic protection.** Before every change, the app saves and verifies a fresh copy of the current value. After writing, it reads the value back; if the write or readback fails, it rolls back to the original bytes. If the state cannot be confirmed, it stops and tells you.
+- **A normal desktop app.** Viewing, copying and backups run at normal user privilege. Each actual change asks for a single UAC confirmation.
+- **One job, done carefully.** It manages only the machine code value. It does not handle Windows activation, third-party licenses, cached app device fingerprints or enterprise policies; keep your own system backup before changing it.
 
 > Development note: this project was developed with AI assistance and is provided as-is, without warranties. Real registry writes were exercised on one Windows 11 x64 test machine; keep an independent system backup before changing `MachineGuid`. See [DISCLAIMER.md](./DISCLAIMER.md).
 

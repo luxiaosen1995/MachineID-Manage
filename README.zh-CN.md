@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage —— Windows MachineGuid 事务管理器">
+  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage —— Windows 机器码管理器">
 </p>
 
 <div align="center">
@@ -18,13 +18,14 @@
 
 ## 1. 它是什么
 
-MachineID-Manage 是一个 Windows 桌面工具，只管理一个注册表值：`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`。它用 Rust、Tauri 2 和 Vue 3 写成，把每次写入当作一次事务，而不是一次覆盖。
+MachineID-Manage 是一款 Windows 机器码管理器。它可以保存当前机器码、生成新的机器码、手动填入指定机器码，也可以随时切换回之前保存的机器码或恢复原值，不用手动翻注册表。它管理的值是 Windows 的 `MachineGuid`（`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`），使用 Rust、Tauri 2 和 Vue 3 构建。
 
-- 每次替换、恢复或随机生成前，都会重新抓取并保存当前原始值的快照；快照没有落盘并通过校验，就不碰注册表。
-- 备份记录受 SHA-256 与本地 HMAC-SHA256 保护；256 位 HMAC 密钥只以 DPAPI 保护的密文形式存放在 `integrity.key`。
-- 只有读回等于目标值才算成功；失败时回滚到原始字节，回滚结果无法确认时明确报 `inconsistent`，不伪装成普通失败。
-- 主界面始终保持普通权限。确认写入时，只以 `--elevated-helper` 模式启动同一个可执行文件处理一条签名请求（五分钟内有效），完成后助手立即退出。
-- 工具只承诺恢复它备份过的 `MachineGuid` 值、类型和注册表视图，不是 Windows 激活、许可或设备指纹管理器。
+- **保存。** 点一下「备份」就能保存当前机器码，可填写备注；可以保留多份记录，也可以导出留档。
+- **生成或填入。** 可以随机生成一个新的 UUID v4 机器码，也可以填入指定的 GUID。
+- **切换与恢复。** 从备份列表选择任意一条记录，就能切换回那个机器码；也可以恢复最初保存的原值。
+- **自动保护。** 每次修改前都会重新保存并校验当前值；写入后会读回确认，失败则自动回滚到原始值。确认不了当前状态时会停下来并明确提示，不会假装成功。
+- **普通权限即可使用。** 查看、复制和备份都不需要管理员权限；每次真正修改时只需确认一次 UAC 提权。
+- **只专注机器码。** 它只管理机器码这一个值，不处理 Windows 激活、第三方软件授权、应用缓存的设备指纹或企业策略；修改前请自行另做系统备份。
 
 > 开发说明：本项目有 AI 参与开发，按原样提供，不作任何保证。真实注册表写入只在开发期的一台 Windows 11 x64 测试机上验证过；修改 `MachineGuid` 前请自行做独立系统备份。详见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
