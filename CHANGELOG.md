@@ -5,7 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - 2026-12-21
+
+### Upgrade notes
+
+- v3.0.0 repositions the product as a MachineGuid transaction manager. Keep an independent system backup before first use; restoring `MachineGuid` does not restore Windows activation, software licenses, cached application fingerprints, server-side device bindings, or enterprise policies.
+- Normal installs now store data in `%LOCALAPPDATA%\MachineID-Manage\data`; portable builds use `.data` only when an explicit `portable.mode` marker exists beside the executable.
+- On startup, valid records from a v2.2 `.data/backups.json` beside the executable are imported best-effort into the new store. Legacy records are rebuilt from their stored GUID strings rather than exact original registry bytes, signed with this installation's new HMAC key, and the legacy file is left in place.
 
 ### Added
 - Transactional MachineGuid replacement/restoration with verified raw registry snapshots, SHA-256 checks, write-ahead operation journal, readback confirmation and compensating rollback.
@@ -15,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Least-privilege `--elevated-helper` mode: one signed five-minute request per confirmed write, validated against the original value and signed preimage before touching HKLM.
 - CLI modes `--backup`, `--generate`, `--replace <guid>` in addition to `--restore`, using the same transaction core.
 - Rust registry abstraction and failure-injection tests; Playwright browser smoke and blocking CI gates.
+- Best-effort startup import of v2.2 `.data/backups.json` records found beside the executable; the legacy file is left untouched and a corrupt legacy file never blocks startup.
 
 ### Changed
 - Normal data storage now defaults to `%LOCALAPPDATA%\\MachineID-Manage\\data`; portable mode requires an explicit `portable.mode` marker.
@@ -75,3 +82,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [1.4.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.4.0
 [1.3.7]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.3.7
+[3.0.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v3.0.0

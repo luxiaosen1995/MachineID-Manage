@@ -1795,7 +1795,7 @@ checksum = "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4"
 
 [[package]]
 name = "machineid-manage"
-version = "2.2.0"
+version = "3.0.0"
 dependencies = [
  "fs2",
  "hmac",

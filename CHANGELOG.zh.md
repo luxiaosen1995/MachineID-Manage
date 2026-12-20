@@ -5,7 +5,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [3.0.0] - 2026-12-21
+
+### 升级说明
+
+- v3.0.0 将产品重新定位为 MachineGuid 事务管理器。首次使用前请自行做独立系统备份；恢复 `MachineGuid` 不能恢复 Windows 激活、软件许可、应用缓存的设备指纹、厂商服务端设备绑定或企业策略。
+- 普通安装的数据目录改为 `%LOCALAPPDATA%\MachineID-Manage\data`；便携版只有在可执行文件旁存在显式 `portable.mode` 时才使用 `.data`。
+- 启动时会尽力把可执行文件旁旧版 `.data/backups.json` 中的合法记录导入新存储。旧记录按保存的 GUID 字符串重建（不是旧版注册表原始字节），并用本机新的 HMAC 密钥签名，原文件保留不动。
 
 ### 新增
 - 机器码替换/恢复事务：写前保存并校验原始注册表快照（SHA-256）、操作日志、读回确认与补偿回滚。
@@ -15,6 +21,7 @@
 - 最小权限 `--elevated-helper`：每次确认写入只接受一条五分钟有效的签名请求，并校验原值与已签名快照后才访问 HKLM。
 - 新增 `--backup`、`--generate`、`--replace <GUID>` 命令行模式，与 `--restore` 共用同一事务核心。
 - Rust 注册表抽象与故障注入测试；Playwright 浏览器冒烟测试与阻断式 CI。
+- 启动时尽力导入可执行文件旁的旧版 `.data/backups.json` 记录；原文件保留不动，旧文件损坏不会阻止启动。
 
 ### 变更
 - 普通安装的数据目录改为 `%LOCALAPPDATA%\\MachineID-Manage\\data`；便携模式必须存在显式 `portable.mode` 标记。

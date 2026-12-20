@@ -1,7 +1,7 @@
 {
   "name": "machineid-manage-v2",
   "private": true,
-  "version": "2.2.0",
+  "version": "3.0.0",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -19,7 +19,8 @@
     "typecheck": "vue-tsc --noEmit",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "release:check": "node scripts/release-meta.mjs check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

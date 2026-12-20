@@ -4,20 +4,24 @@ on:
   push:
     branches: [main, master]
     tags:
-      - 'v*'
+      - "v*"
   pull_request:
     branches: [main, master]
 
 permissions:
   contents: write
 
+env:
+  NODE_VERSION: "22"
+
 jobs:
   # 代码质量检查：任何一步失败都阻止发布。
   quality-check:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -25,9 +29,13 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Check release metadata
+        run: node scripts/release-meta.mjs check
 
       - name: Install dependencies
         run: |
@@ -38,12 +46,10 @@ jobs:
         run: npm run build
 
       - name: Rust Format Check
-        run: |
-          cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
 
       - name: Rust Clippy Check
-        run: |
-          cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: TypeScript Type Check
         run: npm run typecheck
@@ -54,41 +60,45 @@ jobs:
   # 安全审计：失败会阻止发布。
   security-audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install cargo-audit
         run: cargo install cargo-audit
 
-      - name: Run cargo-audit
+      - name: Run cargo audit
         run: cargo audit
 
       - name: Run npm audit
         run: npm audit --audit-level=high
 
-  # 单元与契约测试：Rust、Vitest 都必须通过。
+  # 单元与契约测试：Rust、Vitest、Playwright 都必须通过。
   test:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
       - name: Install dependencies
         run: |
@@ -110,14 +120,15 @@ jobs:
       - name: Run Rust Tests
         run: cargo test --verbose
 
-  # Windows Build Only
+  # Windows 发布构建：master/main 推送与 v* 标签都构建。
   release-windows:
     needs: [quality-check, security-audit, test]
     runs-on: windows-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 60
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -125,208 +136,151 @@ jobs:
           target: x86_64-pc-windows-msvc
 
       - name: Install Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
-      - name: Install dependencies
-        run: |
-          rustup default stable
-          npm ci
-          cargo install tauri-cli --locked
-
-      # 数据脱敏：清理敏感数据
-      - name: Sanitize sensitive data
+      - name: Resolve and validate release version
+        id: meta
         shell: pwsh
         run: |
-          Write-Host "开始数据脱敏清理..." -ForegroundColor Cyan
-
-          # 删除敏感文件
-          $sensitiveFiles = @(
-            "src-tauri/backups.json",
-            "src-tauri/test-data.json",
-            "src-tauri/debug.log",
-            ".data/backups.json",
-            ".data/restart_state.json"
-          )
-
-          foreach ($file in $sensitiveFiles) {
-            if (Test-Path $file) {
-              Write-Host "删除敏感文件: $file" -ForegroundColor Yellow
-              Remove-Item -Path $file -Force
-            }
+          $version = node scripts/release-meta.mjs version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Error "Tag $env:GITHUB_REF_NAME does not match repository version v$version"
+            exit 1
           }
+          Write-Host "Building MachineID-Manage $version"
 
-          # 验证清理结果
-          Write-Host "数据脱敏清理完成" -ForegroundColor Green
+      - name: Install dependencies
+        run: npm ci
 
       - name: Build with Tauri
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cargo tauri build --verbose 2>&1
+          npm run tauri:build
           if ($LASTEXITCODE -ne 0) {
             Write-Error "Build failed with exit code $LASTEXITCODE"
             exit 1
           }
 
-      - name: Create Portable Version
+      - name: Create portable package
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/create-portable.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Collect release assets and checksums
         shell: pwsh
         run: |
-          $version = "${{ github.event.inputs.version || github.ref_name }}"
-          $version = $version -replace '^v', ''
-          $portableDir = "MachineID-Manage_${version}_windows_portable"
-          New-Item -ItemType Directory -Force -Path $portableDir
-          # 查找构建后的可执行文件
-          $exePath = "src-tauri/target/release/machineid-manage.exe"
-          if (-not (Test-Path $exePath)) {
-            $exePath = "target/release/machineid-manage.exe"
-          }
-          Write-Host "Using executable at: $exePath"
-          Copy-Item $exePath $portableDir/
-          if (Test-Path "src-tauri/icons") {
-            Copy-Item "src-tauri/icons" $portableDir/ -Recurse
-          }
-          # 便携模式必须是显式标记；普通安装不会把备份写进程序目录。
-          New-Item -ItemType File -Force -Path "$portableDir/portable.mode" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$portableDir/.data"
-          Compress-Archive -Path $portableDir -DestinationPath "${portableDir}.zip" -Force
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $outDir = Join-Path (Get-Location) "release-assets"
+          if (Test-Path $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+          $bundleRoots = @("target/release/bundle", "src-tauri/target/release/bundle")
+          $msi = $null
+          $nsis = $null
+          foreach ($root in $bundleRoots) {
+            if (-not $msi) { $msi = Get-ChildItem -Path (Join-Path $root "msi/*.msi") -File -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            if (-not $nsis) { $nsis = Get-ChildItem -Path (Join-Path $root "nsis/*.exe") -File -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          }
+          if (-not $msi) { throw "MSI installer was not produced" }
+          if (-not $nsis) { throw "NSIS installer was not produced" }
+          $portableZip = Join-Path (Get-Location) "MachineID-Manage_${version}_windows_portable.zip"
+          if (-not (Test-Path -LiteralPath $portableZip)) { throw "Portable ZIP was not produced: $portableZip" }
+
+          $msiName = "MachineID-Manage_${version}_x64_en-US.msi"
+          $nsisName = "MachineID-Manage_${version}_x64-setup.exe"
+          $zipName = "MachineID-Manage_${version}_windows_portable.zip"
+          Copy-Item -LiteralPath $msi.FullName (Join-Path $outDir $msiName)
+          Copy-Item -LiteralPath $nsis.FullName (Join-Path $outDir $nsisName)
+          Copy-Item -LiteralPath $portableZip (Join-Path $outDir $zipName)
+
+          $checksumLines = Get-ChildItem -LiteralPath $outDir -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksumLines | Set-Content -LiteralPath (Join-Path $outDir "SHA256SUMS.txt") -Encoding ascii
+          Get-ChildItem -LiteralPath $outDir -File | Select-Object Name, Length | Format-Table -AutoSize
+          Get-Content -LiteralPath (Join-Path $outDir "SHA256SUMS.txt")
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
         with:
           name: windows-release
-          path: |
-            target/release/bundle/msi/*.msi
-            target/release/bundle/nsis/*.exe
-            MachineID-Manage_*_windows_portable.zip
+          path: release-assets/*
+          if-no-files-found: error
           retention-days: 30
 
+  # 发布：按仓库版本自动创建 tag vX 与正式 Release，可对同一提交幂等重跑。
   create-release:
     needs: [release-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Resolve and validate release version
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION="$(node scripts/release-meta.mjs version)"
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "${TAG}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match repository version ${TAG}"
+            exit 1
+          fi
+          echo "Release tag: ${TAG}"
+
+      - name: Generate release notes from changelog
+        run: |
+          set -euo pipefail
+          node scripts/release-meta.mjs notes "${{ steps.meta.outputs.version }}" > "$RUNNER_TEMP/release-notes.md"
+          head -n 20 "$RUNNER_TEMP/release-notes.md"
+
+      - name: Download release assets
+        uses: actions/download-artifact@v8
         with:
           name: windows-release
-          path: artifacts
+          path: release-assets
 
-      - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.inputs.version || github.ref_name }}
-          name: MachineID-Manage ${{ github.event.inputs.version || github.ref_name }}
-          body: |
-            ## 🎉 MachineID-Manage v2.2.0 正式发布 / Official Release
-
-            ### ✨ 新特性 / New Features
-            - **版本自动同步 / Version Auto-Sync** - 版本号从 Cargo.toml 自动同步
-            - **GUID 预览一致性 / GUID Preview Consistency** - 预览值与实际替换值一致
-            - **自动刷新备份 / Auto Refresh Backups** - 操作后自动刷新备份列表
-            - **编辑备份描述 / Edit Backup Description** - 支持编辑备份描述
-            - **数据存储路径 / Data Storage Path** - 存储在应用程序目录下的 `.data` 文件夹
-            - **禁用右键菜单 / Disable Context Menu** - 提升原生应用体验
-
-            ### 🔧 修复 / Fixes
-            - 修复 UAC 权限提升问题 / Fixed UAC elevation issue
-            - 改进错误处理 / Improved error handling
-            - 提升稳定性 / Enhanced stability
-
-            ### 📦 下载 / Downloads
-
-            | 平台 / Platform | 安装版 / Installer | 便携版 / Portable |
-            |----------------|-------------------|------------------|
-            | Windows x64 | `MachineID-Manage_2.2.0_x64-setup.exe` | `MachineID-Manage_2.2.0_windows_portable.zip` |
-            | Windows MSI | `MachineID-Manage_2.2.0_x64_en-US.msi` | - |
-
-            > **注意 / Note**: 本工具专为 Windows 系统设计，仅支持 Windows 10/11 平台
-            > This tool is designed for Windows systems only (Windows 10/11)
-
-            ### 🚀 快速开始 / Quick Start
-
-            #### 中文
-            1. **读取机器码** - 应用启动时自动读取当前 MachineGuid
-            2. **备份机器码** - 点击"备份机器码"保存当前机器码
-            3. **编辑描述** - 点击备份项的编辑图标添加/修改描述
-            4. **随机生成** - 点击"随机生成"创建新的随机 GUID（确认前显示预览）
-            5. **自定义替换** - 输入有效的 GUID 并确认替换
-            6. **恢复备份** - 在备份列表中选择并恢复
-
-            #### English
-            1. **Read Machine ID** - Automatically reads current MachineGuid on app startup
-            2. **Backup Machine ID** - Click "Backup Machine ID" to save current machine code
-            3. **Edit Description** - Click the edit icon on any backup to add/modify description
-            4. **Random Generation** - Click "Random Generate" to create a new random GUID (preview shown before confirmation)
-            5. **Custom Replacement** - Enter a valid GUID and confirm replacement
-            6. **Restore Backup** - Select and restore from the backup list
-
-            ### ⚠️ 注意事项 / Notes
-
-            #### 中文
-            - 修改 Windows 注册表需要**管理员权限**
-            - 执行任何操作前请务必备份您的数据
-            - 建议在测试环境验证后再用于生产环境
-            - 本工具仅适用于 Windows 系统
-            - 便携版将数据存储在 `.data` 文件夹中
-
-            #### English
-            - **Administrator privileges** required for modifying Windows registry
-            - Always backup your data before performing any operations
-            - Recommended to test in a test environment before production use
-            - This tool is designed for Windows systems only
-            - Portable version stores data in `.data` folder
-
-            ### 🛡️ 安全特性 / Security Features
-
-            #### 中文
-            - ✅ 权限检测 - 写入操作前检测管理员权限
-            - ✅ 自动备份 - 修改前自动备份
-            - ✅ 用户确认 - 危险操作需要用户确认
-            - ✅ 操作日志 - 记录所有注册表修改操作
-            - ✅ 输入验证 - 写入前验证 GUID 格式
-
-            #### English
-            - ✅ Permission Detection - Checks admin rights before write operations
-            - ✅ Auto Backup - Automatically backs up before modifications
-            - ✅ User Confirmation - Dangerous operations require user confirmation
-            - ✅ Operation Logging - Records all registry modification operations
-            - ✅ Input Validation - Validates GUID format before writing
-
-            ### 📋 更新状态 / Update Status
-
-            #### 中文
-            - **版本**: v2.2.0
-            - **发布日期**: 2026-01-30
-            - **状态**: 稳定版本
-            - **兼容性**: Windows 10/11
-            - **主要更新**: 6 项功能优化和修复
-
-            #### English
-            - **Version**: v2.2.0
-            - **Release Date**: 2026-01-30
-            - **Status**: Stable Release
-            - **Compatibility**: Windows 10/11
-            - **Major Update**: 6 feature improvements and fixes
-
-            ### 🔧 技术栈 / Tech Stack
-            - **Backend**: Rust + Tauri 2
-            - **Frontend**: Vue 3 + TypeScript
-            - **Build Tool**: Vite
-            - **State Management**: Pinia
-            - **Styling**: Tailwind CSS
-            - **Windows API**: ShellExecuteW for UAC elevation
-
-            ---
-            **感谢使用 MachineID-Manage! / Thank you for using MachineID-Manage!**
-          files: |
-            artifacts/**
-          draft: false
-          prerelease: false
+      - name: Publish GitHub Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="MachineID-Manage ${TAG}"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          FILES=(release-assets/MachineID-Manage_* release-assets/SHA256SUMS.txt)
+          ls -l release-assets
+
+          TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null || true)"
+          if [ -n "${TAG_SHA}" ] && [ "${TAG_SHA}" != "${HEAD_SHA}" ]; then
+            echo "::notice::Release tag ${TAG} already points to ${TAG_SHA}, not ${HEAD_SHA}; bump the version to publish these commits. Skipping release."
+            exit 0
+          fi
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists for this commit; refreshing assets and notes."
+            gh release upload "${TAG}" "${FILES[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --notes-file "${NOTES}" --draft=false --latest
+          elif [ -n "${TAG_SHA}" ]; then
+            gh release create "${TAG}" "${FILES[@]}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TITLE}" --notes-file "${NOTES}" --latest
+          else
+            gh release create "${TAG}" "${FILES[@]}" --repo "${GITHUB_REPOSITORY}" --target "${HEAD_SHA}" --title "${TITLE}" --notes-file "${NOTES}" --latest
+          fi

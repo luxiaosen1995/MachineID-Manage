@@ -1,51 +1,51 @@
-Write-Host "============================================" -ForegroundColor Cyan
-Write-Host "   MachineID-Manage Portable Package Creator" -ForegroundColor Cyan
-Write-Host "============================================" -ForegroundColor Cyan
-Write-Host ""
+[CmdletBinding()]
+param(
+    [string]$Version = "",
+    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+)
 
-$SourceDir = Join-Path $PSScriptRoot "..\target\release"
-$OutputDir = Join-Path $PSScriptRoot "..\MachineID-Manage_Portable"
+$ErrorActionPreference = "Stop"
 
-Write-Host "[1/4] Creating output directory..." -ForegroundColor Yellow
-if (Test-Path $OutputDir) {
-    Remove-Item -Recurse -Force $OutputDir
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $package = Get-Content -LiteralPath (Join-Path $RepoRoot "package.json") -Raw | ConvertFrom-Json
+    $Version = [string]$package.version
 }
-New-Item -ItemType Directory -Path $OutputDir | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $OutputDir "resources") | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $OutputDir "icons") | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $OutputDir ".data") | Out-Null
-# 只有存在该显式标记时，程序才把数据写到 exe 同目录的 .data。
-New-Item -ItemType File -Force -Path (Join-Path $OutputDir "portable.mode") | Out-Null
-
-Write-Host "[2/4] Copying main executable..." -ForegroundColor Yellow
-Copy-Item (Join-Path $SourceDir "machineid-manage.exe") $OutputDir
-if (Test-Path (Join-Path $SourceDir "machineid-manage.pdb")) {
-    Copy-Item (Join-Path $SourceDir "machineid-manage.pdb") $OutputDir
+if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$') {
+    throw "Invalid version: $Version"
 }
 
-Write-Host "[3/4] Copying resources..." -ForegroundColor Yellow
-$ResourcesSrc = Join-Path $SourceDir "resources"
-if (Test-Path $ResourcesSrc) {
-    Copy-Item (Join-Path $ResourcesSrc "*") (Join-Path $OutputDir "resources") -Recurse
+$candidates = @(
+    (Join-Path $RepoRoot "target\release\machineid-manage.exe"),
+    (Join-Path $RepoRoot "src-tauri\target\release\machineid-manage.exe")
+)
+$exe = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $exe) {
+    throw "Release executable not found. Run 'npm run tauri:build' first."
 }
 
-Write-Host "[4/4] Copying icons..." -ForegroundColor Yellow
-$IconsSrc = Join-Path $PSScriptRoot "..\src-tauri\icons"
-if (Test-Path $IconsSrc) {
-    Copy-Item (Join-Path $IconsSrc "*.ico") (Join-Path $OutputDir "icons") -ErrorAction SilentlyContinue
-    Copy-Item (Join-Path $IconsSrc "*.png") (Join-Path $OutputDir "icons") -ErrorAction SilentlyContinue
+$name = "MachineID-Manage_${Version}_windows_portable"
+$portableDir = Join-Path $RepoRoot $name
+$zipPath = Join-Path $RepoRoot "${name}.zip"
+
+if (Test-Path -LiteralPath $portableDir) {
+    $resolvedDir = (Resolve-Path -LiteralPath $portableDir).Path
+    if (-not $resolvedDir.StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to remove a directory outside the repository: $resolvedDir"
+    }
+    Remove-Item -LiteralPath $resolvedDir -Recurse -Force
+}
+if (Test-Path -LiteralPath $zipPath) {
+    Remove-Item -LiteralPath $zipPath -Force
 }
 
-Write-Host ""
-Write-Host "============================================" -ForegroundColor Green
-Write-Host "   Portable Package Created Successfully!" -ForegroundColor Green
-Write-Host "============================================" -ForegroundColor Green
-Write-Host ""
-Write-Host "Output Directory: $OutputDir" -ForegroundColor White
-Write-Host ""
-Write-Host "Usage:" -ForegroundColor White
-Write-Host "  1. Run MachineID-Manage.exe directly" -ForegroundColor Gray
-Write-Host "  2. Right-click > 'Run as administrator' to modify registry" -ForegroundColor Gray
-Write-Host ""
-Write-Host "Note: This version does not register uninstall info" -ForegroundColor Yellow
-Write-Host ""
+New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $portableDir ".data") | Out-Null
+Copy-Item -LiteralPath $exe -Destination (Join-Path $portableDir "machineid-manage.exe")
+# Portable mode is opt-in: without this marker the app uses %LOCALAPPDATA%.
+New-Item -ItemType File -Force -Path (Join-Path $portableDir "portable.mode") | Out-Null
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($portableDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+
+Write-Host "Portable package: $zipPath"
+Write-Host "Layout: machineid-manage.exe, portable.mode, .data/ (data stays beside the executable in portable mode)"
