@@ -194,6 +194,7 @@ npm run tauri:build    # 发布用 exe、MSI 与 NSIS 安装包
 | `npm run lint` | ESLint flat config。 |
 | `npm run typecheck` | `vue-tsc --noEmit`。 |
 | `npm run test` | Vitest 单元与契约测试。 |
+| `npm run test:coverage` | 用同样的测试生成 V8 覆盖率，并强制 `vitest.config.ts` 中配置的行、函数、分支、语句 80% 阈值；CI 使用此命令。 |
 | `npm run test:e2e` | 针对已构建 `dist/` 的 Playwright 浏览器冒烟测试；首次先执行 `npx playwright install chromium`。这些测试在 Tauri IPC 边界做 mock，不写真实注册表。 |
 | `npm run release:check` | 校验仓库内各处版本号一致。 |
 | `cargo fmt --all -- --check` | Rust 格式检查。 |

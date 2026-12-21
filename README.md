@@ -194,6 +194,7 @@ Changing `MachineGuid` is not a routine Microsoft-supported operation. It may af
 | `npm run lint` | ESLint flat config. |
 | `npm run typecheck` | `vue-tsc --noEmit`. |
 | `npm run test` | Vitest unit and contract tests. |
+| `npm run test:coverage` | Runs the same tests with V8 coverage and enforces the 80% thresholds for lines, functions, branches and statements configured in `vitest.config.ts`; CI uses this command. |
 | `npm run test:e2e` | Playwright browser smoke tests against the built `dist/`; first run `npx playwright install chromium`. These mock the Tauri IPC boundary and do not write the real registry. |
 | `npm run release:check` | Verifies that every version source in the repository matches. |
 | `cargo fmt --all -- --check` | Rust formatting. |

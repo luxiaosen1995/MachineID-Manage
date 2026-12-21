@@ -109,7 +109,7 @@ jobs:
         run: npm run build
 
       - name: Run Frontend Tests
-        run: npm test
+        run: npm run test:coverage
 
       - name: Install Playwright Chromium
         run: npx playwright install chromium

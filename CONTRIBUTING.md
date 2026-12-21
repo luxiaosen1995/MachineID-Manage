@@ -62,13 +62,18 @@ git checkout upstream/master -b bugfix/issue-description
 #### 开发与测试
 
 ```bash
-# 安装依赖
-npm install
+# 安装与锁文件一致的依赖
+npm ci
 
 # 启动开发服务器
-cargo tauri dev
+npm run tauri:dev
 
-# 运行测试
+# 提交前运行关键检查（完整命令表见 README 的“本地开发与测试”）
+npm run typecheck
+npm run lint
+npm run test:coverage
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 ```
 
@@ -120,9 +125,9 @@ cargo clippy
 
 ### 前端代码规范
 
-- 遵循 HTML/CSS/JS 最佳实践
-- 保持代码简洁可读
-- 添加必要的注释
+- 遵循 Vue 3、TypeScript 与现有组件的组合式写法
+- 保持改动聚焦，交互和契约测试放在 `tests/`，端到端冒烟测试放在 `e2e/`
+- 用 `npm run typecheck`、`npm run lint` 和 `npm run test:coverage` 验证，而不是只跑其中一项
 
 ### 提交信息规范
 
@@ -150,22 +155,7 @@ cargo clippy
 
 ## 项目结构 / Project Structure
 
-```
-MachineID-Manage/
-├── src-tauri/           # Tauri 后端 (Rust)
-│   ├── src/
-│   │   ├── main.rs     # 入口点
-│   │   └── machine_id.rs # 机器码操作逻辑
-│   ├── Cargo.toml      # 依赖配置
-│   └── tauri.conf.json # Tauri 配置
-├── src/                # 前端源码
-│   ├── index.html      # 主页面
-│   ├── style.css       # 样式
-│   └── script.js       # 交互逻辑
-├── tests/              # 测试文件
-└── .github/
-    └── workflows/      # CI/CD 配置
-```
+当前目录结构与职责只维护一份，见 [README.zh-CN.md 的“仓库结构”](./README.zh-CN.md#8-本地开发与测试) 和 [README.md](./README.md#8-build-and-test)。
 
 ---
 
@@ -174,31 +164,35 @@ MachineID-Manage/
 ### 前置条件
 
 - Windows 10/11
-- Rust 1.70+
-- Node.js 18+
+- Rust stable（含 `rustfmt`、`clippy`；由 CI 的 `dtolnay/rust-toolchain@stable` 固定）
+- Node.js `>=22.12.0`（以 `package.json` 的 `engines.node` 为准）
 - Git
+
+具体依赖、Windows 构建要求与命令表见 [README.zh-CN.md 的“本地开发与测试”](./README.zh-CN.md#8-本地开发与测试)。
 
 ### 安装步骤
 
-1. 安装 Rust：
+1. 安装 Rust（从 [rustup.rs](https://rustup.rs/)）：
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
 2. 安装 Node.js：
-   从 [nodejs.org](https://nodejs.org/) 下载并安装
+   从 [nodejs.org](https://nodejs.org/) 下载并安装受支持的版本（`>=22.12.0`）
 
-3. 克隆并设置项目：
+3. 克隆并安装锁定依赖：
    ```bash
    git clone https://github.com/luxiaosen1995/MachineID-Manage.git
    cd MachineID-Manage
-   npm install
+   npm ci
    ```
 
 4. 运行开发版本：
    ```bash
-   cargo tauri dev
+   npm run tauri:dev
    ```
+
+不需要本地安装全局 Tauri CLI，仓库的 npm 依赖已经锁定构建工具版本。
 
 ---
 
