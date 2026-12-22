@@ -5,6 +5,13 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [3.0.1] - 2026-12-22
+
+### 变更
+- 质量门禁：CI 测试任务改用 `npm run test:coverage` 并执行阻断式覆盖率阈值；新增发布工作流的触发条件与质量闸门契约测试，以及文档命令和本地链接契约测试。
+- 仓库文档：经盲化对照评估后将 `AGENTS.md` 精简为最小检查与验证规则；校正 `CONTRIBUTING.md` 的当前技术栈、命令与贡献流程；中英文 README 同步覆盖率命令和新版发行文件名。
+- 本版本不包含应用运行时功能、依赖版本或数据格式变更；重新构建 Windows 安装包、MSI 与便携版以发布上述改动。
+
 ## [3.0.0] - 2026-12-21
 
 ### 升级说明
@@ -82,3 +89,4 @@
 
 [1.4.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.4.0
 [1.3.7]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.3.7
+[3.0.1]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v3.0.1

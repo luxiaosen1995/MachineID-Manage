@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-22
+
+### Changed
+- Quality gates: the CI test job now runs `npm run test:coverage` with blocking coverage thresholds; added contract tests for release workflow triggers and gates, and for documented commands and local links.
+- Repository documentation: following a blinded comparison, replaced `AGENTS.md` with minimal inspect-and-verify instructions; corrected `CONTRIBUTING.md` to the current stack, commands and contribution flow; synced the coverage command and new release asset names in both READMEs.
+- This release contains no application runtime feature, dependency-version or data-format changes. The Windows installers, MSI and portable ZIP were rebuilt to publish these changes.
+
 ## [3.0.0] - 2026-12-21
 
 ### Upgrade notes
@@ -82,4 +89,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [1.4.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.4.0
 [1.3.7]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v1.3.7
+[3.0.1]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v3.0.1
 [3.0.0]: https://github.com/luxiaosen1995/MachineID-Manage/releases/tag/v3.0.0

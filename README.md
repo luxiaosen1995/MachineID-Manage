@@ -73,21 +73,21 @@ MachineID-Manage is a Windows machine code manager. It lets you save the current
 
 ### 4.2 Install or run portable
 
-Download from [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest). Current v3.0.0 assets:
+Download from [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest). Current v3.0.1 assets:
 
 | File | Purpose |
 |---|---|
-| `MachineID-Manage_3.0.0_x64-setup.exe` | NSIS installer. |
-| `MachineID-Manage_3.0.0_x64_en-US.msi` | MSI installer. |
-| `MachineID-Manage_3.0.0_windows_portable.zip` | Portable folder containing the executable, `portable.mode` and an empty `.data/` directory. |
+| `MachineID-Manage_3.0.1_x64-setup.exe` | NSIS installer. |
+| `MachineID-Manage_3.0.1_x64_en-US.msi` | MSI installer. |
+| `MachineID-Manage_3.0.1_windows_portable.zip` | Portable folder containing the executable, `portable.mode` and an empty `.data/` directory. |
 | `SHA256SUMS.txt` | SHA-256 for the three files above. |
 
 1. For an installer, run it and start MachineID-Manage from the Start menu.
-2. For the portable build, extract the ZIP to a writable folder and run `machineid-manage.exe` inside `MachineID-Manage_3.0.0_windows_portable/`. The `portable.mode` marker makes the app keep data in the adjacent `.data/` folder.
+2. For the portable build, extract the ZIP to a writable folder and run `machineid-manage.exe` inside `MachineID-Manage_3.0.1_windows_portable/`. The `portable.mode` marker makes the app keep data in the adjacent `.data/` folder.
 3. Optionally verify a download in PowerShell before running it:
 
    ```powershell
-   Get-FileHash .\MachineID-Manage_3.0.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\MachineID-Manage_3.0.1_x64-setup.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 

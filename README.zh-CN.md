@@ -73,21 +73,21 @@ MachineID-Manage 是一款 Windows 机器码管理器。它可以保存当前机
 
 ### 4.2 安装或运行便携版
 
-从 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) 下载。v3.0.0 的文件：
+从 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) 下载。v3.0.1 的文件：
 
 | 文件 | 用途 |
 |---|---|
-| `MachineID-Manage_3.0.0_x64-setup.exe` | NSIS 安装程序。 |
-| `MachineID-Manage_3.0.0_x64_en-US.msi` | MSI 安装包。 |
-| `MachineID-Manage_3.0.0_windows_portable.zip` | 便携包：内含可执行文件、`portable.mode` 与空的 `.data/` 目录。 |
+| `MachineID-Manage_3.0.1_x64-setup.exe` | NSIS 安装程序。 |
+| `MachineID-Manage_3.0.1_x64_en-US.msi` | MSI 安装包。 |
+| `MachineID-Manage_3.0.1_windows_portable.zip` | 便携包：内含可执行文件、`portable.mode` 与空的 `.data/` 目录。 |
 | `SHA256SUMS.txt` | 上面三个文件的 SHA-256。 |
 
 1. 安装版：运行安装程序，从开始菜单启动 MachineID-Manage。
-2. 便携版：把 ZIP 解压到可写目录，运行 `MachineID-Manage_3.0.0_windows_portable/` 里的 `machineid-manage.exe`。`portable.mode` 标记会让程序把数据放在旁边的 `.data/`。
+2. 便携版：把 ZIP 解压到可写目录，运行 `MachineID-Manage_3.0.1_windows_portable/` 里的 `machineid-manage.exe`。`portable.mode` 标记会让程序把数据放在旁边的 `.data/`。
 3. 可选：运行前用 PowerShell 核对下载文件：
 
    ```powershell
-   Get-FileHash .\MachineID-Manage_3.0.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\MachineID-Manage_3.0.1_x64-setup.exe -Algorithm SHA256
    Get-Content .\SHA256SUMS.txt
    ```
 
