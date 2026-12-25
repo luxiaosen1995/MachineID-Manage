@@ -48,6 +48,22 @@ src-tauri/.data/
 src-tauri/integrity.key
 src-tauri/helper-requests/
 
+# Privacy sensitive data at any level (portable runs, repo root backups, registry exports)
+backups.json
+backups.json.bak
+integrity.key
+operation.json
+operation.lock
+recovery-report.json
+portable.mode
+*.reg
+.data/
+helper-requests/
+rescue-snapshots/
+
+# Local agent audit artifacts (screenshots / logs may contain real machine GUIDs)
+.audit/
+
 # Project management (Trae beads - task tracking)
 .beads/
 
