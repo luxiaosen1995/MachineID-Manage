@@ -5,21 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-
-## [Unreleased]
+## [3.0.2] - 2026-12-26
 
 ### Added
 - Explicit `inconsistent` recovery channel in both GUI (persistent recovery alert card with one-step authorized restore) and CLI (`--restore <id> --force-inconsistent`), writing a `rescue-snapshots/*.json` capture of non-standard current raw bytes before overwriting and refusing plain `acknowledge` while the journal is unresolved.
 - Structured IPC error contract `CommandError` (`code`, `message`, `status?`, `currentGuid?`) across all async Tauri commands, business error-code passthrough from the elevated helper, and orphan `post` snapshot handling so post-only records never render as self-to-self rollback pairs.
 - Grouped backup workbench (`回滚点` / `手动备份` / `全部记录` views, keyword search, expandable post-restore details), non-blocking toast feedback, accessible `radix-vue` dialog base (`BaseDialog`), `DESIGN.md` design spec and fixture-driven viewport/browser tests.
 
-### Changed
-- Transaction hardening: target/pending-recovery preflight runs before UAC elevation; random previews are consumed only on `committed` (retryable after UAC cancel or pre-write abort); `equalsCurrent` and `TargetSameAsCurrent` compare exact registry bytes rather than canonical uppercase strings; source-changed aborts mark the orphaned pre-snapshot as `aborted` instead of hiding it.
-- Storage and helper reliability: `list_backups` sorts newest-first and eliminates per-row JSON reloads (O(N²) → single load); corrupted primary store falls back to `.bak` without overwriting it; global service init failure is no longer cached forever; elevated helper runs via `ShellExecuteExW` with child-process exit monitoring, timeout cancellation markers and early-failure response envelopes.
-- UI & layout: wide dual-column workbench (>=1280px) and compact single-column flow with single-scroll backup list; visible text `恢复` buttons; simplified single-confirmation random/replace flows; narrowed Tauri CI token permissions to `contents: read` by default.
-- Build configuration: moved `[profile.release]` to the workspace root (thin LTO, `opt-level="z"`, strip; dropped `panic = "abort"`), removed forced `target-cpu=x86-64-v3` and invalid Cargo config sections, removed unused dependencies (`vue-router`, `@vueuse/core`, `tailwindcss-animate`, `tray-icon`, `lazy_static`, `anyhow`, dead platform stubs and dead CSS).
-## [3.0.1] - 2026-12-22
+### Fixed
+- Recovery deadlocks and false `X → X` self-pairing cards for orphan post-restore records; `acknowledge_recovery` no longer deletes recovery reports while an operation journal is unresolved.
+- `list_backups` per-row store reload (O(N²)) and unsorted order; primary JSON corruption now falls back to `.bak` without overwriting it; global service init errors are no longer cached permanently.
+- Elevated helper hangs/orphan runs: child process monitored via `ShellExecuteExW` handle, timeout cancellation marker prevents late UAC execution, and target/preflight checks run before UAC.
+- Removed forced `target-cpu=x86-64-v3` requirement so older non-AVX2 x64 CPUs do not crash with illegal instructions.
 
+### Changed
+- Transaction hardening: random previews are consumed only on `committed` (retryable after UAC cancel or pre-write abort); `equalsCurrent` and `TargetSameAsCurrent` compare exact registry bytes rather than canonical uppercase strings; source-changed aborts mark the orphaned pre-snapshot as `aborted` instead of hiding it.
+- UI & layout: wide dual-column workbench (>=1280px) and compact single-column flow with 2+ visible rollback cards and text `恢复` buttons at default 900×700 (1st rollback button visible at minimum 700×500); inconsistent lock disables new write buttons while keeping manual backup; visible-text reason labels and simplified one-confirmation flows.
+- Build configuration: moved `[profile.release]` to the workspace root (thin LTO, `opt-level="z"`, strip; dropped `panic = "abort"`), removed invalid Cargo config sections, removed unused dependencies (`vue-router`, `@vueuse/core`, `tailwindcss-animate`, `tray-icon`, `lazy_static`, `anyhow`, dead platform stubs and dead CSS).
+- Release binary size reduced to ~7.0 MB (from ~11.9 MB).
+
+### Security
+- Narrowed GitHub Actions default token permissions to `contents: read` (only `create-release` gets `contents: write`), and hardened `.gitignore` plus sanitization contract tests to block accidental commits of runtime backups, HMAC keys, `.reg` exports and local `.audit/` artifacts.
 ### Changed
 - Quality gates: the CI test job now runs `npm run test:coverage` with blocking coverage thresholds; added contract tests for release workflow triggers and gates, and for documented commands and local links.
 - Repository documentation: following a blinded comparison, replaced `AGENTS.md` with minimal inspect-and-verify instructions; corrected `CONTRIBUTING.md` to the current stack, commands and contribution flow; synced the coverage command and new release asset names in both READMEs.

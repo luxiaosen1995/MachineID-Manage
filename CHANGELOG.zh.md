@@ -5,6 +5,29 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+
+## [3.0.2] - 2026-12-26
+
+### 新增
+- 显式 `inconsistent` 授权恢复通道：界面顶部常驻恢复告警卡提供一次确认的「恢复到写前快照」，命令行新增 `--restore <ID> --force-inconsistent`；覆盖前会把当前非预期原始字节（即使不是标准 GUID）落盘保存到 `rescue-snapshots/*.json` 现场保护；journal 未终结时禁止仅删报告掩盖现场。
+- 结构化 IPC 错误契约 `CommandError`（含 `code`、`message`、可选 `status`/`currentGuid`），提权助手透传业务错误码，调用方不再把所有助手失败都归为「协议错误」。
+- 分组备份工作台（「回滚点 / 手动备份 / 全部记录」筛选与关键词搜索、组内折叠写后详情）、基于 `radix-vue` 的无障碍基础弹窗 `BaseDialog`、轻量 toast 提示，以及 `DESIGN.md` 界面规范和合成契约夹具视口测试。
+
+### 修复
+- 恢复死锁与「只有写后记录」的孤儿快照被显示为 `X → X` 自指回滚卡的问题；孤儿记录改为单条「替换后记录」展示。
+- `list_backups` 逐条重读磁盘的 O(N²) 性能问题与未严格倒序问题；主备份库损坏自动回读上一代 `.bak`（不覆盖主文件）；全局服务初始化失败不再被永久缓存。
+- 提权助手挂起与孤儿执行风险：改用 `ShellExecuteExW` 监控子进程句柄，子进程提前退出立即报错；超时写入 `.cancel` 取消标记阻止迟到 UAC 执行；GUID/权限/同值/签名等预检在弹 UAC 之前完成。
+- 移除强制 `target-cpu=x86-64-v3` 编译要求，避免无 AVX2 的老款 x64 处理器出现非法指令崩溃。
+
+### 变更
+- 事务一致性加强：随机生成预览只在 `committed` 后消费，UAC 取消或写前中止可在弹窗内原地重试；「当前值同值」与「目标即当前」按注册表原始字节比较；写前源值被外部改动时标记快照为「已中止未写入」而不是隐藏。
+- 界面与布局：≥1280px 宽屏为最大 1600px 左右双栏工作台（仅列表区滚动），窄窗口紧凑流式；默认 `900×700` 首屏露出至少 2 条完整备份恢复按钮，最小 `700×500` 首屏露出首个恢复按钮；列表行有明确文字「恢复」按钮和「当前正在使用」等原因说明，去重同义徽章；`inconsistent` 锁定期间禁用新替换但保留手动备份，页脚显示红点「写入已锁定」。
+- 构建与依赖收敛：`[profile.release]` 统一到根 `Cargo.toml`（thin LTO、`opt-level = "z"`、去符号，去掉 `panic = "abort"`），清理无效 Cargo 配置；卸载 `vue-router`、`@vueuse/core`、`tailwindcss-animate`、`tray-icon`、`lazy_static`、`anyhow` 等未用依赖与死代码；release 可执行文件从约 11.9 MB 降到约 7.0 MB。
+- 所有非纯读取版本号的 Tauri 命令改为异步后台线程执行，避免阻塞主界面。
+
+### 安全
+- GitHub Actions 默认令牌权限收紧为 `contents: read`（仅发布任务单独授予 `contents: write`）。
+- `.gitignore` 改为任意目录层级忽略运行时备份库、HMAC 密钥、`.reg` 注册表导出与本地 `.audit/` 审计产物，并扩充脱敏契约测试（禁止跟踪敏感文件与 Token/私钥特征扫描）。
 ## [3.0.1] - 2026-12-22
 
 ### 变更

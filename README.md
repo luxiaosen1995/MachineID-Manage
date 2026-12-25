@@ -15,7 +15,7 @@
 
 ## 1. 它是什么
 
-MachineID-Manage 是一个运行在 Windows 10 / 11 x64 上的 `MachineGuid` 事务管理工具（当前版本 `3.0.1`，Tauri 2 + Vue 3 + Rust）。主界面保持普通权限运行，写入注册表时只为单次操作弹一次系统 UAC，由独立的短生命周期助手完成写入并退出。
+MachineID-Manage 是一个运行在 Windows 10 / 11 x64 上的 `MachineGuid` 事务管理工具（当前版本 `3.0.2`，Tauri 2 + Vue 3 + Rust）。主界面保持普通权限运行，写入注册表时只为单次操作弹一次系统 UAC，由独立的短生命周期助手完成写入并退出。
 
 它的职责边界很清楚：只读取、备份、替换和恢复 `HKLM\SOFTWARE\Microsoft\Cryptography` 下的 `MachineGuid`（64 位注册表视图，`REG_SZ`）。**不负责**恢复 Windows 激活状态、第三方软件许可证、应用缓存的设备指纹或服务端绑定关系。
 
