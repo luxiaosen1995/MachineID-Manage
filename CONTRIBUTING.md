@@ -68,7 +68,7 @@ npm ci
 # 启动开发服务器
 npm run tauri:dev
 
-# 提交前运行关键检查（完整命令表见 README 的“本地开发与测试”）
+# 提交前运行关键检查（完整命令表见 README 的快速开始与开发测试章节）
 npm run typecheck
 npm run lint
 npm run test:coverage
@@ -155,7 +155,7 @@ cargo clippy
 
 ## 项目结构 / Project Structure
 
-当前目录结构与职责只维护一份，见 [README.zh-CN.md 的“仓库结构”](./README.zh-CN.md#8-本地开发与测试) 和 [README.md](./README.md#8-build-and-test)。
+当前目录结构与职责只维护一份，见 [README.zh-CN.md](./README.zh-CN.md) 与 [README.md](./README.md) 中的仓库结构章节。
 
 ---
 
@@ -168,7 +168,7 @@ cargo clippy
 - Node.js `>=22.12.0`（以 `package.json` 的 `engines.node` 为准）
 - Git
 
-具体依赖、Windows 构建要求与命令表见 [README.zh-CN.md 的“本地开发与测试”](./README.zh-CN.md#8-本地开发与测试)。
+具体依赖、Windows 构建要求与命令表见 [README.zh-CN.md](./README.zh-CN.md) 的快速开始与开发测试章节。
 
 ### 安装步骤
 

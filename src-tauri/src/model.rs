@@ -53,10 +53,14 @@ pub enum BackupError {
     ElevationFailed(String),
     #[error("提权助手通信失败: {0}")]
     HelperProtocol(String),
+    #[error("导入备份 ID 冲突: {0}")]
+    ImportConflict(String),
+    #[error("提权助手业务错误 {0}: {1}")]
+    HelperBusiness(String, String),
 }
 
 impl BackupError {
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &str {
         match self {
             Self::RegistryError(_) => "registryReadFailed",
             Self::RegistryWriteError(_) => "registryWriteFailed",
@@ -78,6 +82,8 @@ impl BackupError {
             Self::ElevationCancelled => "elevationCancelled",
             Self::ElevationFailed(_) => "elevationFailed",
             Self::HelperProtocol(_) => "helperProtocol",
+            Self::ImportConflict(_) => "importConflict",
+            Self::HelperBusiness(code, _) => code.as_str(),
         }
     }
 
@@ -117,6 +123,10 @@ impl BackupError {
                 "无法启动管理员提权助手，请检查系统 UAC 状态后重试".to_string()
             }
             Self::HelperProtocol(_) => "提权助手未能完成操作，请重试或查看应用日志".to_string(),
+            Self::ImportConflict(_) => {
+                "备份记录 ID 与现有备份冲突且内容不同，请检查冲突项后重试".to_string()
+            }
+            Self::HelperBusiness(_, message) => message.clone(),
         }
     }
 }
@@ -140,6 +150,12 @@ impl RawRegistryValue {
 
     pub fn from_guid(guid: &str) -> Self {
         Self::from_bytes(REG_SZ_TYPE, encode_reg_sz(guid))
+    }
+
+    /// Compare registry type and exact value bytes (hex casing is irrelevant).
+    pub fn same_raw(&self, other: &Self) -> bool {
+        self.value_type == other.value_type
+            && self.raw_data_hex.eq_ignore_ascii_case(&other.raw_data_hex)
     }
 
     pub fn bytes(&self) -> Result<Vec<u8>, BackupError> {
@@ -352,6 +368,11 @@ impl BackupRecord {
     }
 
     pub fn verify(&self) -> Result<(), BackupError> {
+        if self.registry_path.trim().is_empty() || self.registry_view.trim().is_empty() {
+            return Err(BackupError::InvalidBackup(
+                "备份缺少注册表路径或视图信息".into(),
+            ));
+        }
         if self.value_type != REG_SZ_TYPE {
             return Err(BackupError::InvalidBackup(format!(
                 "不支持的注册表值类型 {}",
@@ -386,7 +407,7 @@ impl BackupRecord {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupListItem {
     #[serde(flatten)]
@@ -396,6 +417,48 @@ pub struct BackupListItem {
     pub error: Option<String>,
     pub restorable: bool,
     pub equals_current: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_note: Option<String>,
+    #[serde(default)]
+    pub aborted: bool,
+}
+
+/// Structured, serializable error contract shared by all Tauri commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<TransactionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_guid: Option<String>,
+}
+
+impl CommandError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            status: None,
+            current_guid: None,
+        }
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new("internalError", message)
+    }
+}
+
+impl From<BackupError> for CommandError {
+    fn from(error: BackupError) -> Self {
+        Self {
+            code: error.kind().to_string(),
+            message: error.user_message(),
+            status: None,
+            current_guid: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,5 +584,51 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn command_error_serializes_camel_case_and_business_codes() {
+        let err = CommandError::from(BackupError::ImportConflict("rec_1".into()));
+        assert_eq!(err.code, "importConflict");
+        assert!(!err.message.is_empty());
+        let value = serde_json::to_value(&err).unwrap();
+        assert_eq!(value["code"], "importConflict");
+        assert!(value.get("message").is_some());
+
+        let with_status = CommandError {
+            code: "sourceChanged".into(),
+            message: "源值已变化".into(),
+            status: Some(TransactionStatus::Inconsistent),
+            current_guid: Some("550E8400-E29B-41D4-A716-446655440000".into()),
+        };
+        let value = serde_json::to_value(with_status).unwrap();
+        assert_eq!(value["status"], "inconsistent");
+        assert_eq!(value["currentGuid"], "550E8400-E29B-41D4-A716-446655440000");
+
+        let business = CommandError::from(BackupError::HelperBusiness(
+            "targetSameAsCurrent".into(),
+            "目标机器码与当前值相同".into(),
+        ));
+        assert_eq!(business.code, "targetSameAsCurrent");
+        assert_eq!(business.message, "目标机器码与当前值相同");
+    }
+
+    #[test]
+    fn record_verify_rejects_empty_registry_metadata() {
+        let mut record = BackupRecord::new(
+            "rec".into(),
+            "op".into(),
+            &RawRegistryValue::from_guid("550e8400-e29b-41d4-a716-446655440000"),
+            BackupReason::Manual,
+        )
+        .unwrap();
+        record.registry_path = "  ".into();
+        record.sha256 = record.compute_sha256().unwrap();
+        assert!(record.verify().is_err());
+
+        record.registry_path = MACHINE_GUID_KEY.into();
+        record.registry_view = "".into();
+        record.sha256 = record.compute_sha256().unwrap();
+        assert!(record.verify().is_err());
     }
 }

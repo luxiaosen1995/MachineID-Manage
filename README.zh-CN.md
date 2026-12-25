@@ -1,16 +1,13 @@
 <p align="center">
-  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage —— Windows 机器码管理器">
+  <img src="./assets/readme/banner.png" width="100%" alt="MachineID-Manage —— Windows MachineGuid 快照备份与回滚管理器">
 </p>
 
 <div align="center">
 
-[![Release](https://img.shields.io/github/v/release/luxiaosen1995/MachineID-Manage?style=flat-square)](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/luxiaosen1995/MachineID-Manage/release.yml?branch=master&label=CI&style=flat-square)](https://github.com/luxiaosen1995/MachineID-Manage/actions/workflows/release.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/luxiaosen1995/MachineID-Manage?style=flat-square)](https://github.com/luxiaosen1995/MachineID-Manage/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/luxiaosen1995/MachineID-Manage/release.yml?branch=master&label=CI&style=flat-square)](./.github/workflows/release.yml)
 [![Windows x64](https://img.shields.io/badge/Windows%20x64-10%2F11-0078D6?style=flat-square)]()
-[![Rust + Tauri 2 + Vue 3](https://img.shields.io/badge/Rust%20%2B%20Tauri%202%20%2B%20Vue%203-2C3E50?style=flat-square)]()
-
-[English](README.md) | **简体中文**
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)
 
 </div>
 
@@ -18,238 +15,172 @@
 
 ## 1. 它是什么
 
-MachineID-Manage 是一款 Windows 机器码管理器。它可以保存当前机器码、生成新的机器码、手动填入指定机器码，也可以随时切换回之前保存的机器码或恢复原值，不用手动翻注册表。它管理的值是 Windows 的 `MachineGuid`（`HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`），使用 Rust、Tauri 2 和 Vue 3 构建。
+MachineID-Manage 是一个运行在 Windows 10 / 11 x64 上的 `MachineGuid` 事务管理工具（当前版本 `3.0.1`，Tauri 2 + Vue 3 + Rust）。主界面保持普通权限运行，写入注册表时只为单次操作弹一次系统 UAC，由独立的短生命周期助手完成写入并退出。
 
-- **保存。** 点一下「备份」就能保存当前机器码，可填写备注；可以保留多份记录，也可以导出留档。
-- **生成或填入。** 可以随机生成一个新的 UUID v4 机器码，也可以填入指定的 GUID。
-- **切换与恢复。** 从备份列表选择任意一条记录，就能切换回那个机器码；也可以恢复最初保存的原值。
-- **自动保护。** 每次修改前都会重新保存并校验当前值；写入后会读回确认，失败则自动回滚到原始值。确认不了当前状态时会停下来并明确提示，不会假装成功。
-- **普通权限即可使用。** 查看、复制和备份都不需要管理员权限；每次真正修改时只需确认一次 UAC 提权。
-- **只专注机器码。** 它只管理机器码这一个值，不处理 Windows 激活、第三方软件授权、应用缓存的设备指纹或企业策略；修改前请自行另做系统备份。
+它的职责边界很清楚：只读取、备份、替换和恢复 `HKLM\SOFTWARE\Microsoft\Cryptography` 下的 `MachineGuid`（64 位注册表视图，`REG_SZ`）。**不负责**恢复 Windows 激活状态、第三方软件许可证、应用缓存的设备指纹或服务端绑定关系。
 
-> 开发说明：本项目有 AI 参与开发，按原样提供，不作任何保证。真实注册表写入只在开发期的一台 Windows 11 x64 测试机上验证过；修改 `MachineGuid` 前请自行做独立系统备份。详见 [DISCLAIMER.md](./DISCLAIMER.md)。
+- **写前必拍快照**：每次真正写入前先抓取当前原始字节落盘、做 SHA-256 与本地 HMAC-SHA256 校验；即使同一个 GUID 以前备份过也不跳过这一步。
+- **读回与回滚闭环**：写入后立刻读回核对；读回不符会自动回滚到原始字节并确认，分别返回 `committed`、`rolledBack` 或 `inconsistent`。
+- **列表找得回、点得准**：备份按 `operationId` 聚成「一次换机操作」卡片，提供带文字的「恢复」按钮和手动备份筛选；写后 `post` 快照收进卡片详情，磁盘审计记录不删。
+- **界面与反馈收敛**：宽屏为左右双栏工作台、窄窗紧凑单栏；复制、刷新、取消 UAC 等轻量反馈走自动消失的 toast，不层层弹确认框。
 
-## 2. 功能一览
+## 2. 效果预览
 
-| 能力 | 实际行为 |
-|---|---|
-| 读取当前机器码 | 从 64 位注册表视图把 `MachineGuid` 当作标准 `REG_SZ` 读取并显示。 |
-| 复制 | 一键复制界面显示的机器码到剪贴板。 |
-| 手动备份 | 每次点击都生成一条新的、经过校验的原始快照，可填写备注；之前存过同一个 GUID 也不会跳过新的写前影像。 |
-| 备份列表 | 显示每条记录是否完整、可恢复、是否等于当前值；支持备注、删除、导出和导入。 |
-| 随机生成 | Rust `OsRng` 生成 UUID v4（版本位和变体位正确）；预览由后端保存，五分钟过期且只能使用一次。 |
-| 自定义替换 | 接受标准带连字符的 GUID，拒绝全 0、全 F 占位值以及等于当前值的目标，然后执行完整事务。 |
-| 恢复备份 | 先校验所选记录，再保存当前值的新快照，然后用同一事务恢复原来的值类型和字节。 |
-| 完整性与迁移 | 备份可导出为带校验和的传输包，并在另一套安装上导入；导入的记录通过校验后会以本机密钥重新签名。 |
-| 崩溃恢复 | 启动时把中断的操作日志与实际注册表值对照；无法判断时锁定写入。 |
+![宽屏工作台界面（合成示例数据）](./docs/images/workbench.png)
 
-## 3. 工作原理
+上图使用合成 GUID 与测试快照展示界面结构（不代表任何真实机器数据）：左栏为当前值与三个主操作，右栏为按回滚点分组的「备份与恢复」列表。
 
-![MachineGuid 事务流程](./assets/readme/flow.png)
+## 3. 过程 / 工作原理
 
-1. **写前快照。** 后端读取当前注册表值，把原始数据、值类型和注册表视图保存到数据目录。记录附带 SHA-256 摘要与 HMAC-SHA256 签名；必须先写入、重新读取并校验成功，才能接触 `HKLM`。
-2. **签名提权。** 普通权限进程为单次操作启动 `--elevated-helper`；请求带签名、五分钟内有效。助手复核请求 HMAC、可信数据目录、原值与已签名备份，执行一次操作后退出。
-3. **写入尝试。** 在操作锁内再次确认当前值仍等于抓取的原值，然后按原始值类型写入目标。若当前值已被其他程序改动，直接中止。
-4. **读回确认。** 再次读取注册表并与目标精确比较；不符或写入失败时，先回滚到原始字节并再次读回确认。
-5. **日志与结果。** `operation.json` 记录 `prepared`、`write_attempted`、`committed` 以及回滚阶段。只有读回确认的目标才报告成功。
+![一次安全替换的完整事务](./assets/readme/flow.png)
 
-| 状态 | 含义 |
-|---|---|
-| `committed` | 读回已确认目标值。之后历史记录写入失败只作为警告，不会把已确认的注册表写入改判为失败。 |
-| `rolledBack` | 写入或读回失败，但原始字节已经恢复并确认，注册表没有变化。 |
-| `inconsistent` | 既无法证明值是原值，也无法证明是目标值。工具锁定写入，界面展示原值、目标值、实际值和备份 ID，不替用户猜测。 |
-| `interrupted` | 提权助手的响应没有给出可用的事务状态，按未决结果处理；下次启动会对照日志与实际注册表值核对。 |
+| 阶段 | 行为 | 失败时的结果 |
+| --- | --- | --- |
+| 1. 目标预检 | 校验 GUID 格式、排除全 0 / 全 F、按原始字节排除与当前值相同；恢复时先验证快照存在且签名有效；UAC 之前完成预检 | 直接返回对应业务错误码，不弹 UAC、不写盘 |
+| 2. 写前快照与写前日志 | 读取当前原始 `RawRegistryValue`（值类型 + 原始字节），写入 `backups.json` 并二次读源确认未变；写 `operation.json`（`Prepared` → `WriteAttempted`） | 快照未成功落盘绝不碰注册表；源值被外部改动返回 `SourceChanged` 并在列表标「已中止未写入」 |
+| 3. 窄权限助手执行 | 普通权限下生成带 HMAC 签名与 5 分钟有效期的请求文件，通过 `runas` 拉起 `--elevated-helper`；父进程监控子进程句柄，助手提前退出会立即报错 | 取消 UAC 返回 `elevationCancelled`；超时写取消标记，阻止迟到的 UAC 点击执行孤儿请求 |
+| 4. 写入、读回与收尾 | 沿用 `REG_SZ` 写目标原始字节并立即读回；相等后记 `Committed` 并补写后历史记录；不相等则回滚原值并二次确认 | 回滚确认成功返回 `rolledBack`（退出码 2）；回滚也失败返回 `inconsistent` 并锁定普通写入 |
+
+事务终态与恢复语义：
+
+| 状态 | 含义 | 界面的下一步 |
+| --- | --- | --- |
+| `committed` | 读回确认新值已生效 | toast 提示并刷新当前值与备份分组 |
+| `rolledBack` | 写入未生效或已恢复确认的原值 | 警告提示，当前值卡继续显示原值 |
+| `inconsistent` | 当前注册表值既不是原值也不是目标值 | 顶部常驻「恢复告警卡」展示原值/目标值/当前值与备份 ID，点「恢复到写前快照」经一次人工确认后执行显式授权恢复；关闭弹窗不会销毁现场信息 |
 
 ## 4. 快速开始
 
-### 4.1 运行要求
+### 4.1 前置条件
 
 | 项目 | 要求 |
-|---|---|
-| 系统 | Windows 10 或 11 x64。目前实机注册表验证只在 Windows 11 x64 上做过。 |
-| 运行时 | WebView2 运行时；缺失时安装程序会使用引导程序补齐。 |
-| 权限 | 启动界面、读取和备份都不需要管理员；每次写入由助手触发一次 UAC 确认。 |
-| 分发 | 发行版由 GitHub Actions 构建。安装包没有代码签名，SmartScreen 可能提示；请核对 SHA-256 或自行从源码构建。 |
+| --- | --- |
+| 操作系统 | Windows 10 / 11 x64 |
+| 运行权限 | 查看、复制、手动备份无需管理员；修改/恢复注册表需批准一次 UAC |
+| 本机 WebView | 使用系统自带 WebView2；安装包默认用下载引导器补齐（`downloadBootstrapper`） |
+| 源码构建工具 | Node.js `>=22.12.0`、Rust stable（含 rustfmt、clippy，建议 MSVC 工具链） |
 
 ### 4.2 安装或运行便携版
 
-从 [Releases](https://github.com/luxiaosen1995/MachineID-Manage/releases/latest) 下载。v3.0.1 的文件：
+1. 从仓库 Releases 页面下载 `.msi`、`.exe`（NSIS）安装包，或下载 `MachineID-Manage_<版本>_windows_portable.zip`。
+2. 当前发布的安装包**未做代码签名（Authenticode 未签名）**，Windows SmartScreen 出现提示是已知情况；下载后可对照 Release 中的 `SHA256SUMS.txt` 核对哈希。
+3. 安装版直接启动 `MachineID-Manage.exe`；便携版需保证同目录存在空的 `portable.mode` 标记文件，解压包内已附带，此时数据写入可执行文件旁的 `.data` 目录。
 
-| 文件 | 用途 |
-|---|---|
-| `MachineID-Manage_3.0.1_x64-setup.exe` | NSIS 安装程序。 |
-| `MachineID-Manage_3.0.1_x64_en-US.msi` | MSI 安装包。 |
-| `MachineID-Manage_3.0.1_windows_portable.zip` | 便携包：内含可执行文件、`portable.mode` 与空的 `.data/` 目录。 |
-| `SHA256SUMS.txt` | 上面三个文件的 SHA-256。 |
+### 4.3 首次使用与验证
 
-1. 安装版：运行安装程序，从开始菜单启动 MachineID-Manage。
-2. 便携版：把 ZIP 解压到可写目录，运行 `MachineID-Manage_3.0.1_windows_portable/` 里的 `machineid-manage.exe`。`portable.mode` 标记会让程序把数据放在旁边的 `.data/`。
-3. 可选：运行前用 PowerShell 核对下载文件：
+- 打开软件后默认窗口为 `900×700`（最小 `700×500`），首屏即可看到当前 MachineGuid 与至少两条回滚点记录及其「恢复」按钮。
+- 想验证备份闭环：点「备份机器码」→ 右下角 toast 提示创建成功 → 在「手动备份」筛选中能看到新记录。
+- 从源码运行：克隆仓库后在仓库根目录执行下面命令。
 
-   ```powershell
-   Get-FileHash .\MachineID-Manage_3.0.1_x64-setup.exe -Algorithm SHA256
-   Get-Content .\SHA256SUMS.txt
-   ```
-
-### 4.3 第一次使用
-
-1. 启动后确认界面顶部显示的当前 `MachineGuid`。
-2. 点击「备份机器码」生成一条经过校验的快照，可填写描述。第一次修改前建议顺手导出一次。
-3. 使用「随机生成」或「自定义替换」。确认框会展示旧值、新值与备份位置；接受 UAC 后由助手完成这一次写入。
-4. 需要时从备份卡片恢复。恢复本身也是一次事务，会先保存当前值。
-5. 界面和备份备注是中文；命令行输出使用稳定的英文字段名。
-
-### 4.4 从源码构建
-
-| 依赖 | 版本 / 说明 |
-|---|---|
-| Node.js | `>=22.12.0`，来自 `package.json` 的 `engines.node` |
-| Rust | stable 工具链，包含 MSVC 目标以及 `rustfmt` / `clippy` |
-| Tauri 前置 | MSVC 生成工具、Windows SDK 与 WebView2，按 Tauri 2 的要求安装 |
-
-```powershell
-git clone https://github.com/luxiaosen1995/MachineID-Manage.git
-cd MachineID-Manage
+```bash
 npm ci
-npm run tauri:dev      # 开发窗口
-npm run tauri:build    # 发布用 exe、MSI 与 NSIS 安装包
+npm run tauri:dev
 ```
-
-本地输出在 `target/release/machineid-manage.exe`、`target/release/bundle/msi/` 和 `target/release/bundle/nsis/`。发布构建完成后运行 `pwsh -File scripts/create-portable.ps1` 可在本地生成便携 ZIP。
 
 ## 5. 命令行
 
-同一个可执行文件不打开窗口也能调用同一套事务核心：
+同一个可执行文件带有非窗口命令行入口，与图形界面共用同一套 Rust 事务核心。
 
-| 命令 | 是否改注册表 | 行为 |
-|---|---|---|
-| `machineid-manage.exe --backup [描述]` | 否 | 创建一条经过校验的手动备份，输出 `backupId`、`guid`、`sha256`。 |
-| `--generate [描述]` | 是，经 UAC | 请求后端预览并把这一个 UUID v4 通过事务写入。 |
-| `--replace <GUID> [描述]` | 是，经 UAC | 校验目标 GUID 后执行事务替换。 |
-| `--restore <备份记录 ID>` | 是，经 UAC | 校验记录、为当前值拍快照并恢复备份值。 |
-| `--help`、`-h` | 否 | 打印用法。 |
-| `--elevated-helper <请求文件>` | 是，提权 | 内部 UAC 助手入口，不要手动调用。 |
+| 命令 | 是否改注册表 | 说明 |
+| --- | --- | --- |
+| `MachineID-Manage.exe --help`（或 `-h`） | 否 | 用法文本输出到 stdout，退出码 `0` |
+| `MachineID-Manage.exe --backup [描述]` | 否（只读 HKLM） | 创建一条经过校验的手动备份，输出 `backupId`、`guid`、`sha256` |
+| `MachineID-Manage.exe --generate [描述]` | 是（按需经 UAC） | 后端生成一次性 UUID v4 预览并提交事务 |
+| `MachineID-Manage.exe --replace <GUID> [描述]` | 是（按需经 UAC） | 替换为指定 36 位 GUID（拒绝全 0 / 全 F 与当前原始字节同值） |
+| `MachineID-Manage.exe --restore <记录 ID>` | 是（按需经 UAC） | 普通恢复：为当前值拍快照后恢复备份原始字节；存在未解决 `inconsistent` 时不绕过锁 |
+| `MachineID-Manage.exe --restore <记录 ID> --force-inconsistent` | 是（按需经 UAC） | 显式授权恢复：仅在未解决 `inconsistent` 下人工确认使用指定快照覆盖，执行前把当前异常原始字节另存到 `rescue-snapshots/` |
+| `MachineID-Manage.exe --elevated-helper <请求文件>` | 内部使用 | 提权助手入口，由主程序拉起，不要手动调用 |
 
-事务命令输出 `status: <TransactionStatus>`、`previousGuid`、`newGuid`、`message`，以及可能的 `warning` 行。`--generate` 生成的预览只能使用一次且五分钟过期。
+退出码说明：
 
 | 退出码 | 含义 |
-|---|---|
-| `0` | 备份创建成功，或事务到达 `committed`。 |
-| `1` | 未产生事务结果的错误：输入无效、存储错误、权限不足、预览过期或不存在等。 |
-| `2` | 事务未提交，例如 `rolledBack` 或 `inconsistent`；请查看输出的 `status`。 |
-| `64` | 缺少必需参数，用法会打印到 stderr。 |
+| --- | --- |
+| `0` | 手动备份创建成功，或事务读回确认为 `committed` |
+| `1` | 未产生提交结果的错误（参数/权限取消/存储/预检失败等） |
+| `2` | 产生了事务结果但未提交（`rolledBack` 或 `inconsistent`） |
+| `64` | 缺少必需参数，用法输出到 stderr |
 
-环境变量：`MACHINEID_DATA_DIR` 可覆盖数据目录，用于自动化和故障恢复。普通安装读写 `%LOCALAPPDATA%\MachineID-Manage\data`，所以请在拥有这些备份的同一个 Windows 用户下运行命令行。
+事务命令会向 stdout 输出 `status`、`previousGuid`、`newGuid`、`message` 以及可能的 `warning` 行。发布版可执行文件是 Windows GUI 子系统程序：在 Windows PowerShell 里交互执行时建议加管道或重定向（例如 `& .\MachineID-Manage.exe --backup | Out-String`），以便等待进程结束并捕获标准输出。CLI 读写数据目录同样遵循第 6 节的目录规则。
 
-## 6. 数据与配置
+## 6. 配置与目录
 
-数据目录按以下顺序确定：
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| 标准安装数据目录 | `%LOCALAPPDATA%\MachineID-Manage\data` | 普通安装默认目录（找不到时回退 `APPDATA`） |
+| 便携模式 | 可执行文件旁的 `.data` | 仅当同目录存在 `portable.mode` 文件时启用 |
+| `MACHINEID_DATA_DIR` | 无（未设置时用上面规则） | 显式覆盖数据目录，供自动化与恢复排查使用 |
+| 旧版迁移来源 | 可执行文件旁的 `.data\backups.json` | 存在时启动做一次尽力迁移，不删除原文件；损坏的旧文件不会阻塞启动 |
 
-| 顺序 | 条件 | 结果 |
-|---|---|---|
-| 1 | `MACHINEID_DATA_DIR` 已设置且非空 | 使用指定目录。 |
-| 2 | 可执行文件旁存在 `portable.mode` | `<可执行文件目录>\.data` |
-| 3 | 其余情况 | `%LOCALAPPDATA%\MachineID-Manage\data`（必要时回退到 `%APPDATA%`）。 |
+数据目录内主要文件：
 
-| 数据目录中的文件 | 内容 |
-|---|---|
-| `backups.json` | 已签名的备份记录：原始注册表字节、值类型、注册表视图、SHA-256、HMAC-SHA256、操作编号、原因、时间戳和备注。 |
-| `operation.json` | 写前事务日志，包含原值、目标值、阶段、备份 ID 与时间戳。 |
-| `recovery-report.json` | 启动恢复处理未完成日志时写出的最近一次报告：判定、原值/目标值/实际值与备份 ID。 |
-| `operation.lock` | 让写操作跨进程串行执行的文件锁。 |
-| `integrity.key` | 随机的 256 位 HMAC 密钥，只以 Windows DPAPI 保护的密文保存（`CRYPTPROTECT_LOCAL_MACHINE`，绑定本机）。 |
+| 文件 / 目录 | 作用 |
+| --- | --- |
+| `backups.json` | 只追加快照记录、每条记录备注（`notes`）、操作级说明（`operationNotes`）与中止标记；按 `(timestamp, id)` 最新在前返回 |
+| `backups.json.bak` | 上一代备份库副本；主文件损坏或 schema 版本不符时自动回退读取 `.bak`（不覆盖主文件） |
+| `integrity.key` | 32 字节随机密钥，经 Windows DPAPI `CRYPTPROTECT_LOCAL_MACHINE` 保护落盘；**不要手工删除或覆盖**，否则历史记录无法通过本机签名校验 |
+| `operation.json` | 最近一次写入/恢复的操作日志（阶段、原值、目标值、写前快照 ID） |
+| `recovery-report.json` | 启动恢复核对生成的报告；只有 journal 终结后才允许确认清除，未决 `inconsistent` 不允许只删报告掩盖现场 |
+| `rescue-snapshots/` | 显式 `inconsistent` 人工恢复前，对当前非预期原始字节（即使不是标准 GUID）做的现场保护 JSON（含 `valueType`、`rawDataHex`、`sha256`） |
+| `helper-requests/` | 提权请求/响应与取消标记文件 |
 
-`backups.json` 和便携版 `.data` 目录含有真实机器标识，不要提交、贴进 issue 或原样分享便携目录。需要把备份迁移到另一套安装时，请用界面里的导出/导入传输包：导出带校验和，导入先校验再用接收方的本机密钥重新签名。`integrity.key` 必须和数据目录一起保留；它丢失或损坏时，已有本地记录会无法验证，程序不会静默换一个新密钥。
+## 7. 安全机制与设计取舍
 
-**从 v2.2 升级。** 普通安装的数据目录改到 `%LOCALAPPDATA%`。启动时程序还会检查可执行文件旁的旧 `.data\backups.json`，尽力导入 GUID 合法的记录，已导入的 ID 会跳过。这些旧记录按保存的 GUID 字符串重建（不是原始注册表字节），随后用本机密钥签名；旧文件保留不动，旧文件损坏也不会阻止启动。依赖这些备份前请先检查迁移后的卡片状态。
-
-## 7. 安全模型与边界
-
-**完整性。** 普通 SHA-256 用来发现意外损坏；每条新记录还带有本机随机密钥计算的 HMAC-SHA256，因此只改备份并重算 SHA-256 仍会被发现。该密钥只以绑定本机的 DPAPI 保护密文存在（`CRYPTPROTECT_LOCAL_MACHINE`）。外部导入的传输包先做结构与 SHA-256 校验，校验通过后还要用本机密钥重新签名，才能用于恢复。
-
-**最小权限。** 界面不会把自己重启为管理员，而是生成一条包含操作类型、规范注册表位置和已签名备份的签名请求。`--elevated-helper` 在五分钟内接受它，复核后只执行一次写入或恢复并退出。取消 UAC 不会改动任何内容。
-
-**无损还原的范围。** 工具能恢复它备份过的 `MachineGuid` 的精确原始字节、值类型和 64 位注册表视图。它**不**负责恢复或管理：
-
-| 范围之外 | 原因 |
-|---|---|
-| Windows 激活 | 激活状态不保存在 `MachineGuid` 里。 |
-| 第三方许可或服务端设备绑定 | 由各厂商管理，通常绑定账号或服务端记录。 |
-| 应用缓存的设备指纹 | 每个应用自己有文件、数据库字段或按硬件计算的标识。 |
-| 企业策略、域加入、MDM、BitLocker 状态 | 由各自的管理机制和优先级规则决定。 |
-| 硬件 ID（SMBIOS UUID、磁盘序列号、网卡 MAC、TPM） | 属于固件或硬件值，不是这里管理的注册表字符串。 |
-
-修改 `MachineGuid` 不是微软推荐的日常操作，可能影响软件许可或绑定设备的数据。修改前请保留独立的注册表导出或系统备份，并先核对机器上运行的软件。
-
-**测试边界。** 默认 `cargo test` 使用内存注册表，自动化测试从不写真实注册表。管理员与普通权限助手的路径在开发期的一台 Windows 11 x64 机器上手动走通，之后把原值恢复并做了比对；其他 Windows 版本、域环境或第三方软件没有验证。发布的可执行文件未签名。
+- **写前快照宁多勿漏**：每次写入前重新保存一份当前原始值快照是刻意的安全设计，不是 bug。为避免「重复感」误导操作，界面把 `postReplace` 等写后记录收进操作卡的「写后记录详情」里；磁盘记录与导出范围不变，也可切到「全部记录」看完整审计列表。
+- **宽权限密钥保护范围是有意的取舍**：`integrity.key` 用 DPAPI `CRYPTPROTECT_LOCAL_MACHINE` 而非当前用户作用域加密——因为普通权限用户在 UAC 输入管理员凭据后，助手进程可能以另一个管理员账号运行，仍需读取同一数据目录的密钥。密钥文件本身受用户数据目录 ACL 保护，但本地 HMAC 防的是篡改、损坏与跨机器误导入，不能防御已在你账户下运行任意代码的恶意程序。
+- **导入与导出**：导入外部备份包时先逐条验证格式、原始值与 SHA-256，全部通过后以本机密钥重新签名；同一 ID 对应不同内容报「导入记录冲突」（整批拒绝，不写一半），备注统一截断到 200 字。导出跳过校验失败的记录并在结果里明确告知跳过条数。
+- **崩溃恢复不靠猜**：启动时按 `operation.json` 对比原值、目标值与当前注册表值；三者匹配规则明确才自动结案，当前值落在两者之外时宁可锁定普通写入也不自动覆盖，恢复出口交给明确的人工确认。
+- **构建基线回到通用 x64**：仓库不再强制 `target-cpu=x86-64-v3`（AVX2），release profile 统一在根 `Cargo.toml` 生效（`lto = "thin"`、`opt-level = "z"`、`strip = true`），避免无 AVX2 的老机器非法指令崩溃并控制体积。
 
 ## 8. 本地开发与测试
 
-| 命令 | 检查或构建什么 |
-|---|---|
-| `npm ci` | 按锁文件安装前端依赖。 |
-| `npm run build` | Vite 生产构建到 `dist/`。 |
-| `npm run tauri:dev` | 启动开发模式的桌面窗口。 |
-| `npm run tauri:build` | 用仓库锁定的 Tauri CLI 构建发布版 exe、MSI 和 NSIS 安装包。 |
-| `npm run lint` | ESLint flat config。 |
-| `npm run typecheck` | `vue-tsc --noEmit`。 |
-| `npm run test` | Vitest 单元与契约测试。 |
-| `npm run test:coverage` | 用同样的测试生成 V8 覆盖率，并强制 `vitest.config.ts` 中配置的行、函数、分支、语句 80% 阈值；CI 使用此命令。 |
-| `npm run test:e2e` | 针对已构建 `dist/` 的 Playwright 浏览器冒烟测试；首次先执行 `npx playwright install chromium`。这些测试在 Tauri IPC 边界做 mock，不写真实注册表。 |
-| `npm run release:check` | 校验仓库内各处版本号一致。 |
-| `cargo fmt --all -- --check` | Rust 格式检查。 |
-| `cargo clippy --all-targets --all-features -- -D warnings` | Rust lint，警告视为错误。 |
-| `cargo test` | 使用内存注册表替身的 Rust 单元与故障注入测试。 |
-| `cargo audit` / `npm audit --audit-level=high` | 依赖安全审计。 |
+常用 npm 脚本：
 
-GitHub Actions 工作流 [release.yml](./.github/workflows/release.yml) 在 PR 和推送时运行 `quality-check`、`security-audit`、`test`，三者都通过才允许发布。仓库结构：
+| 命令 | 作用 |
+| --- | --- |
+| `npm run tauri:dev` | 启动桌面开发模式 |
+| `npm run tauri:build` | 构建前端并打包 MSI / NSIS 安装包 |
+| `npm run lint` | ESLint 静态检查 |
+| `npm run typecheck` | 同时用 `tsconfig.json` 与 `tsconfig.test.json` 检查 `src/`、`tests/`、`e2e/` 类型 |
+| `npm run test:coverage` | Vitest 单元/组件/安全契约测试并检查覆盖率门槛（≥80%） |
+| `npm run test:e2e` | Playwright 浏览器测试（mock IPC，不写真实注册表） |
+| `npm run release:check` | 校验 package.json、Cargo.toml、tauri.conf.json 等 6 处版本号一致 |
 
-```text
-src-tauri/src/
-  machine_id.rs    事务编排、预览、备份操作
-  registry.rs      RegistryBackend 抽象与测试假注册表
-  storage.rs       原子写文件、日志、导出导入、旧版导入
-  integrity.rs     SHA-256、HMAC-SHA256、DPAPI 保护的密钥
-  helper.rs        签名单次操作的提权助手
-  model.rs         原始注册表值、状态、错误类型
-  main.rs          Tauri 命令与命令行入口
-src/               Vue 3 + TypeScript + Pinia 界面
-scripts/           release-meta.mjs 与 create-portable.ps1
-assets/readme/     README 首图与事务流程图
-tests/, e2e/       Vitest 与 Playwright 测试
+提交前完整门禁：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test
+npm run typecheck
+npm run lint
+npm run test:coverage
+npm run test:e2e
+npm run build
+npm run release:check
 ```
+
+测试安全约定：Rust 测试默认全部使用内存 `FakeRegistry` 与临时目录，绝不碰真实 `HKLM`、绝不触发真实 UAC。仓库结构与开发规范另见 [CONTRIBUTING.md](./CONTRIBUTING.md) 与界面规范 [DESIGN.md](./DESIGN.md)。
 
 ## 9. 恢复、排查与卸载
 
-**写入过程中程序中断。** 重新启动程序，启动检查会读取 `operation.json`，比较原值、目标值和实际注册表值：
+- **列表备份提示「加载失败」而不是「暂无备份」**：说明 `backups.json` 损坏或版本不符；程序会自动尝试读取 `.bak` 上一代副本（若成功读取会正常显示记录），否则请先不要覆盖写入，导出或备份数据目录后再处理。
+- **顶部出现「状态不一致」常驻红卡**：按卡片上的原值/目标值/当前实际值核对现场；确认要以写前快照恢复时点击「恢复到写前快照」并批准一次确认/UAC。窗口无法打开时可在终端运行第 5 节的 `--restore <记录 ID> --force-inconsistent`。
+- **卸载**：在 Windows「设置 → 应用」或开始菜单卸载项卸载。卸载只删除程序文件，不会改动 `MachineGuid`，也不会删除 `%LOCALAPPDATA%\MachineID-Manage\data`；确认不需要历史快照后可手动删除该目录。便携版先备份需要的导出包，再删除解压目录（内含 `.data` 与 `portable.mode`）。
+- 其他安全细节见 [SECURITY.md](./SECURITY.md)，使用风险见 [DISCLAIMER.md](./DISCLAIMER.md)，版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
-| 实际值 | 判定 |
-|---|---|
-| 等于原值 | 写入尚未发生或已回滚，操作按未提交关闭。 |
-| 等于目标值 | 日志来不及补记但写入已成功，补记为已提交。 |
-| 两者都不是或无法读取 | 状态为 `inconsistent`：写入保持锁定，界面显示原值、目标值、实际值与备份 ID。不要盲目覆盖，先和独立的系统备份核对，再使用显示的备份 ID。 |
+## 10. 发布与常见问题
 
-窗口无法使用时，如要做普通恢复，可在同一 Windows 用户下运行 `machineid-manage.exe --restore <备份记录 ID>`。它走同一套校验与事务核心；未解决的 `inconsistent` 状态只会被报告，不会被绕过。
+CI 配置在 [.github/workflows/release.yml](./.github/workflows/release.yml)：推送到 `master`/`main` 或 `v*` 标签后，依次跑质量（fmt、clippy、typecheck、lint、build、版本一致性）、安全（`cargo audit`、`npm audit`）与测试（覆盖率、E2E、Rust 测试）三道阻断门禁，全绿后在 Windows 构建 MSI、NSIS 安装包、便携 ZIP 与 `SHA256SUMS.txt`。只有 tag 尚不存在或指向当前提交时才创建/更新 Release；普通推 master 而未升版本号会跳过发布，不会覆盖旧版本资产。默认 `GITHUB_TOKEN` 权限收紧为只读，仅发布任务单独授予 `contents: write`。
 
-**UAC 被取消或失败。** 没有助手就不会开始写注册表；重新操作并在需要时同意 UAC 即可。
+**普通权限为什么也能点替换？**
+界面进程保持普通权限是为了缩小攻击面；点确认后只为这一次注册表写入弹出一次 Windows UAC，由窄权限助手执行。
 
-**备份卡片显示无效或不可恢复。** 说明 HMAC/SHA 校验失败或原始值格式异常。不要手改 `backups.json`；保留该记录或导出其他有效记录，必要时依靠独立的注册表备份。`integrity.key` 丢失或损坏会让已有本地记录无法验证，不要靠删除它来修复。
+**列表里为什么看不到「替换后记录」那一行了，是不是没备份？**
+没有丢。每次成功写入仍然同时保存写前快照和写后快照；界面默认把写后快照折叠在对应操作卡的「展开写后记录详情」里，也可以切到「全部记录」平铺查看。孤儿写后记录（缺少对应写前记录）会作为单条「替换后记录」正常显示，不会出现「自己变成自己」的假对比箭头。
 
-**换账号或换电脑。** 用界面导出/导入，不要直接复制 `.data` 或整个数据目录。普通安装位于原用户的 `%LOCALAPPDATA%`；密钥密文使用绑定本机的 DPAPI 保护（`CRYPTPROTECT_LOCAL_MACHINE`），换一台电脑无法解密。跨机迁移请走导出/导入。
-
-**卸载。** 在 Windows 设置或安装程序条目中卸载。卸载不会修改 `MachineGuid`。`%LOCALAPPDATA%\MachineID-Manage\data` 会故意保留；先把需要的备份导出，不需要保留时再手动删除。便携版直接删除解压出的文件夹；确认迁移无误后，可执行文件旁遗留的旧 `.data` 也可以手动删除。
-
-## 10. 发布流程
-
-发行版由 GitHub Actions 按仓库里提交的版本号生成，不使用手动 `workflow_dispatch` 触发。
-
-1. 同时更新 `package.json`、`package-lock.json`、`Cargo.toml`、`Cargo.lock` 与 `src-tauri/tauri.conf.json` 的版本号，再运行 `npm run release:check`。
-2. 在两个更新日志 `CHANGELOG.md` 与 `CHANGELOG.zh.md` 中把条目放到 `## [x.y.z] - YYYY-MM-DD` 下；工作流会从这两个章节生成 Release 说明，可先用 `node scripts/release-meta.mjs notes x.y.z` 检查。
-3. 推送到 `master` 或 `main`。三道门禁通过后，`release-windows` 运行 `npm run tauri:build`、打便携 ZIP 并生成 `SHA256SUMS.txt`；`create-release` 读取版本号，在该提交创建标签 `v<x.y.z>`，并用双语更新日志发布正式 Release。
-4. 推送标签 `v<x.y.z>` 时必须与仓库版本一致。若 master 推送没有升版本号、而标签 `v<x.y.z>` 已指向旧提交，发布步骤会给出提示并跳过，不会覆盖旧资产。同一提交重跑工作流会幂等刷新资产。
+**替换或恢复 `MachineGuid` 后软件授权能恢复吗？**
+不保证。`MachineGuid` 只是部分软件识别设备的一个输入，本产品只恢复这一个注册表值，不会触碰激活缓存、TPM/硬件指纹或服务端授权记录。
 
 ## 11. License
 
-[MIT](./LICENSE) © 2026 MachineID-Manage Contributors。中文许可证文本：[LICENSE.zh-CN](./LICENSE.zh-CN)。
-
-更多文档：[贡献指南](./CONTRIBUTING.md) · [安全政策](./SECURITY.md) · [免责声明](./DISCLAIMER.md) · [English README](./README.md)
+[MIT](./LICENSE)（[中文参考](./LICENSE.zh-CN)）© 2026 MachineID-Manage Contributors

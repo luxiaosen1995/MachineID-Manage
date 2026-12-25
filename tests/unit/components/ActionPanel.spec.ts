@@ -5,6 +5,7 @@ import ActionPanel from '@components/features/ActionPanel.vue';
 import { useBackupStore } from '@stores/backup';
 import { useDialogStore } from '@stores/dialog';
 import { useMachineIdStore } from '@stores/machineId';
+import { useToastStore } from '@stores/toast';
 import type { BackupItem } from '@types';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -24,58 +25,84 @@ function backup(): BackupItem {
     valueType: 1,
     rawDataHex: '00',
     sha256: 'abc',
-    appVersion: '2.2.0',
+    appVersion: '3.1.0',
     valid: true,
     restorable: true,
     equalsCurrent: true,
   };
 }
 
-describe('ActionPanel real behavior', () => {
+describe('ActionPanel actions and global busy', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
 
-  it('renders real permission state and three actions', async () => {
+  it('renders 3 main buttons and compact permission strip that does not flicker on readLoading', async () => {
+    const machine = useMachineIdStore();
     const wrapper = mount(ActionPanel);
     expect(wrapper.findAll('button')).toHaveLength(3);
-    expect(wrapper.text()).toContain('当前为普通权限');
+    expect(wrapper.text()).toContain('普通权限');
+    expect(wrapper.text()).toContain('UAC');
 
-    useMachineIdStore().hasPermission = true;
+    machine.isLoading = true;
     await wrapper.vm.$nextTick();
-    expect(wrapper.text()).toContain('管理员权限已获取');
+    expect(wrapper.text()).toContain('普通权限');
+
+    machine.isLoading = false;
+    machine.hasPermission = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain('管理员');
   });
 
-  it('clicking backup calls backend without any force or local dedupe', async () => {
-    const dialog = useDialogStore();
-    vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+  it('manual backup sends undefined note (null over IPC) and shows toast instead of modal', async () => {
     mockedInvoke.mockResolvedValueOnce({ success: true, backup: backup() });
+    const dialog = useDialogStore();
+    const toast = useToastStore();
     const wrapper = mount(ActionPanel);
-
-    const button = wrapper.findAll('button').find((item) => item.text().includes('备份机器码'))!;
-    await button.trigger('click');
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('备份机器码'))!;
+    await btn.trigger('click');
     await flushPromises();
 
-    expect(mockedInvoke).toHaveBeenCalledWith('backup_machine_guid', { description: '手动备份' });
+    expect(mockedInvoke).toHaveBeenCalledWith('backup_machine_guid', { description: null });
     expect(useBackupStore().backups[0].id).toBe('manual_1_pre');
-    expect(mockedInvoke.mock.calls[0][1]).not.toHaveProperty('force');
-    expect(dialog.showSuccess).toHaveBeenCalledWith('备份成功', expect.stringContaining('550E8400'));
+    expect(toast.toasts.some((t) => t.type === 'success')).toBe(true);
+    expect(dialog.alertVisible).toBe(false);
   });
 
-  it('clicking generate without admin keeps UI unprivileged and opens confirm/modal for helper-backed flow', async () => {
+  it('manual backup failure reports error; random click opens GenerateModal directly without confirm dialog', async () => {
+    mockedInvoke.mockRejectedValueOnce({ code: 'storageFailed', message: '磁盘写入失败' });
     const dialog = useDialogStore();
-    const confirm = vi.spyOn(dialog, 'showConfirm').mockResolvedValue(true);
-    const showSuccess = vi.spyOn(dialog, 'showSuccess').mockResolvedValue();
+    const wrapper = mount(ActionPanel);
+    await wrapper.findAll('button').find((b) => b.text().includes('备份机器码'))!.trigger('click');
+    await flushPromises();
+    expect(dialog.alertVisible).toBe(true);
+    dialog.closeAlert();
+
+    const confirmSpy = vi.spyOn(dialog, 'showConfirm');
+    await wrapper.findAll('button').find((b) => b.text().includes('随机生成'))!.trigger('click');
+    await flushPromises();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(dialog.generateModalVisible).toBe(true);
+    expect(dialog.confirmVisible).toBe(false);
+  });
+
+  it('disables all 3 action buttons during machine operationBusy or backup loading', async () => {
+    const machine = useMachineIdStore();
+    const backupStore = useBackupStore();
     const wrapper = mount(ActionPanel);
 
-    const button = wrapper.findAll('button').find((item) => item.text().includes('随机生成'))!;
-    await button.trigger('click');
-    await flushPromises();
+    machine.operationBusy = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findAll('button').every((b) => b.attributes('disabled') !== undefined)).toBe(true);
 
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '确认随机生成' }));
-    expect(dialog.generateModalVisible).toBe(true);
-    expect(showSuccess).not.toHaveBeenCalled();
+    machine.operationBusy = false;
+    backupStore.isLoading = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findAll('button').every((b) => b.attributes('disabled') !== undefined)).toBe(true);
   });
 });

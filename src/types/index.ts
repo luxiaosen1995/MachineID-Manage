@@ -5,6 +5,21 @@
 
 export type AlertType = 'info' | 'success' | 'error' | 'warning' | 'permission';
 export type ConfirmType = 'confirm' | 'delete' | 'restore' | 'permission' | 'restart' | 'warning';
+export type ToastType = 'info' | 'success' | 'error' | 'warning';
+
+export interface ToastItem {
+  id: number;
+  type: ToastType;
+  title?: string;
+  message: string;
+}
+
+export interface CommandErrorPayload {
+  code: string;
+  message: string;
+  status?: string | null;
+  currentGuid?: string | null;
+}
 
 export interface MachineIdInfo {
   guid: string;
@@ -36,6 +51,8 @@ export interface BackupItem extends BackupRecord {
   restorable: boolean;
   equalsCurrent: boolean;
   formattedDate?: string;
+  operationNote?: string | null;
+  aborted?: boolean;
 }
 
 export type TransactionStatus = 'committed' | 'rolledBack' | 'inconsistent' | 'interrupted';
@@ -70,6 +87,7 @@ export interface OperationResult<T = void> {
   success: boolean;
   data?: T;
   error?: string;
+  code?: string;
   message?: string;
   status?: TransactionStatus;
   warnings?: string[];
@@ -98,6 +116,7 @@ export interface ExportResult {
   path: string;
   count: number;
   sha256: string;
+  skippedInvalidCount?: number;
 }
 
 export interface ImportResult {

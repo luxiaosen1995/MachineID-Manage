@@ -1,30 +1,18 @@
 <template>
-  <header class="relative z-20 border-b border-white/5">
-    <div class="container mx-auto px-4 py-4 max-w-5xl">
-      <div class="flex items-center justify-between">
-        <!-- Logo -->
-        <div class="flex items-center gap-3">
-          <div class="relative">
-            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center shadow-lg shadow-blue-500/25">
-              <Cpu class="w-5 h-5 text-white" />
-            </div>
-            <div class="absolute -bottom-1 -right-1 w-4 h-4 bg-emerald-500 rounded-full border-2 border-[hsl(220_25%_8%)] flex items-center justify-center">
-              <div class="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-            </div>
-          </div>
-          <div>
-            <h1 class="text-xl font-bold text-white tracking-tight">
-              MachineID-Manage
-            </h1>
-            <p class="text-xs text-slate-400">
-              Windows 机器码管理器 v{{ appVersion }}
-            </p>
-          </div>
+  <header class="relative z-20 border-b border-white/5 bg-slate-950/30 shrink-0">
+    <div class="w-full max-w-[1600px] mx-auto px-4 lg:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center shadow-sm shadow-blue-500/20 shrink-0">
+          <Cpu class="w-4 h-4 text-white" />
         </div>
-
-        <!-- Permission Badge -->
-        <PermissionBadge />
+        <div class="min-w-0">
+          <h1 class="text-base font-bold text-white tracking-tight leading-tight">MachineID-Manage</h1>
+          <p class="text-[11px] text-slate-400 leading-tight mt-0.5">
+            Windows 机器码管理器 v{{ appVersion || '3.1.0' }}
+          </p>
+        </div>
       </div>
+      <PermissionBadge class="shrink-0" />
     </div>
   </header>
 </template>

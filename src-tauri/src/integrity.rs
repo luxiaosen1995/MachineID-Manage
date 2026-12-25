@@ -12,7 +12,8 @@ use crate::storage::atomic_write;
 type HmacSha256 = Hmac<Sha256>;
 
 /// Local signing key for backup integrity. On Windows the 32-byte key is
-/// protected with DPAPI (current user); only the protected blob is persisted.
+/// protected with DPAPI (CRYPTPROTECT_LOCAL_MACHINE, machine-scoped so elevated
+/// helpers under another admin account can decrypt it); only the protected blob is persisted.
 #[derive(Clone)]
 pub struct IntegrityKey {
     bytes: [u8; 32],

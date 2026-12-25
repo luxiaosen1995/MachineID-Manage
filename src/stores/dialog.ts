@@ -6,19 +6,16 @@ type DialogResolve = (value: boolean) => void;
 type AlertResolve = () => void;
 
 /**
- * 对话框状态管理
+ * 对话框状态管理。重入 showConfirm/showAlert 会先结算旧 Promise，绝不覆盖 resolver 造成挂起。
  */
 export const useDialogStore = defineStore('dialog', () => {
-  // Confirm Dialog State
   const confirmVisible = ref(false);
   const confirmConfig = ref<DialogConfig>({
     title: '确认操作',
     message: '确定要执行此操作吗？',
   });
-  const isLoading = ref(false);
   let confirmResolver: DialogResolve | null = null;
 
-  // Alert Dialog State
   const alertVisible = ref(false);
   const alertConfig = ref<DialogConfig>({
     title: '提示',
@@ -26,16 +23,24 @@ export const useDialogStore = defineStore('dialog', () => {
   });
   let alertResolver: AlertResolve | null = null;
 
-  // Replace Modal State
   const replaceModalVisible = ref(false);
-
-  // Generate Modal State
   const generateModalVisible = ref(false);
 
-  /**
-   * 显示确认对话框
-   */
+  function settleConfirm(value: boolean): void {
+    const resolver = confirmResolver;
+    confirmResolver = null;
+    if (resolver) resolver(value);
+  }
+
+  function settleAlert(): void {
+    const resolver = alertResolver;
+    alertResolver = null;
+    if (resolver) resolver();
+  }
+
   function showConfirm(config: DialogConfig): Promise<boolean> {
+    // 若已有未关闭的确认框，先将其按取消结算，防止旧 Promise 永久挂起。
+    settleConfirm(false);
     return new Promise((resolve) => {
       confirmConfig.value = {
         title: config.title,
@@ -45,43 +50,24 @@ export const useDialogStore = defineStore('dialog', () => {
         variant: config.variant || 'default',
         type: config.type || 'confirm',
       };
-      isLoading.value = false;
       confirmResolver = resolve;
       confirmVisible.value = true;
     });
   }
 
-  /**
-   * 确认操作
-   */
   function confirm(): void {
     confirmVisible.value = false;
-    confirmResolver?.(true);
-    confirmResolver = null;
-    isLoading.value = false;
+    settleConfirm(true);
   }
 
-  /**
-   * 取消操作
-   */
   function cancel(): void {
     confirmVisible.value = false;
-    confirmResolver?.(false);
-    confirmResolver = null;
-    isLoading.value = false;
+    settleConfirm(false);
   }
 
-  /**
-   * 设置加载状态
-   */
-  function setLoading(loading: boolean): void {
-    isLoading.value = loading;
-  }
-
-  /**
-   * 显示提示对话框
-   */
   function showAlert(config: DialogConfig): Promise<void> {
+    // 重入时先结算旧提示框。
+    settleAlert();
     return new Promise((resolve) => {
       alertConfig.value = {
         title: config.title,
@@ -94,105 +80,53 @@ export const useDialogStore = defineStore('dialog', () => {
     });
   }
 
-  /**
-   * 关闭提示对话框
-   */
   function closeAlert(): void {
     alertVisible.value = false;
-    alertResolver?.();
-    alertResolver = null;
+    settleAlert();
   }
 
-  /**
-   * 显示成功提示
-   */
   function showSuccess(title: string, message: string): Promise<void> {
-    return showAlert({
-      title,
-      message,
-      type: 'success',
-      confirmText: '确定',
-    });
+    return showAlert({ title, message, type: 'success', confirmText: '确定' });
   }
 
-  /**
-   * 显示错误提示
-   */
   function showError(title: string, message: string): Promise<void> {
-    return showAlert({
-      title,
-      message,
-      type: 'error',
-      confirmText: '确定',
-    });
+    return showAlert({ title, message, type: 'error', confirmText: '确定' });
   }
 
-  /**
-   * 显示警告提示
-   */
   function showWarning(title: string, message: string): Promise<void> {
-    return showAlert({
-      title,
-      message,
-      type: 'warning',
-      confirmText: '确定',
-    });
+    return showAlert({ title, message, type: 'warning', confirmText: '确定' });
   }
 
-  /**
-   * 显示权限提示
-   */
   function showPermissionAlert(title: string, message: string): Promise<void> {
-    return showAlert({
-      title,
-      message,
-      type: 'permission',
-      confirmText: '确定',
-    });
+    return showAlert({ title, message, type: 'permission', confirmText: '确定' });
   }
 
-  /**
-   * 打开替换对话框
-   */
   function openReplaceModal(): void {
     replaceModalVisible.value = true;
   }
 
-  /**
-   * 关闭替换对话框
-   */
   function closeReplaceModal(): void {
     replaceModalVisible.value = false;
   }
 
-  /**
-   * 打开生成对话框
-   */
   function openGenerateModal(): void {
     generateModalVisible.value = true;
   }
 
-  /**
-   * 关闭生成对话框
-   */
   function closeGenerateModal(): void {
     generateModalVisible.value = false;
   }
 
   return {
-    // State
     confirmVisible,
     confirmConfig,
-    isLoading,
     alertVisible,
     alertConfig,
     replaceModalVisible,
     generateModalVisible,
-    // Actions
     showConfirm,
     confirm,
     cancel,
-    setLoading,
     showAlert,
     closeAlert,
     showSuccess,

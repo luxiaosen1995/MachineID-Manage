@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
+## [Unreleased]
+
+### Added
+- Explicit `inconsistent` recovery channel in both GUI (persistent recovery alert card with one-step authorized restore) and CLI (`--restore <id> --force-inconsistent`), writing a `rescue-snapshots/*.json` capture of non-standard current raw bytes before overwriting and refusing plain `acknowledge` while the journal is unresolved.
+- Structured IPC error contract `CommandError` (`code`, `message`, `status?`, `currentGuid?`) across all async Tauri commands, business error-code passthrough from the elevated helper, and orphan `post` snapshot handling so post-only records never render as self-to-self rollback pairs.
+- Grouped backup workbench (`回滚点` / `手动备份` / `全部记录` views, keyword search, expandable post-restore details), non-blocking toast feedback, accessible `radix-vue` dialog base (`BaseDialog`), `DESIGN.md` design spec and fixture-driven viewport/browser tests.
+
+### Changed
+- Transaction hardening: target/pending-recovery preflight runs before UAC elevation; random previews are consumed only on `committed` (retryable after UAC cancel or pre-write abort); `equalsCurrent` and `TargetSameAsCurrent` compare exact registry bytes rather than canonical uppercase strings; source-changed aborts mark the orphaned pre-snapshot as `aborted` instead of hiding it.
+- Storage and helper reliability: `list_backups` sorts newest-first and eliminates per-row JSON reloads (O(N²) → single load); corrupted primary store falls back to `.bak` without overwriting it; global service init failure is no longer cached forever; elevated helper runs via `ShellExecuteExW` with child-process exit monitoring, timeout cancellation markers and early-failure response envelopes.
+- UI & layout: wide dual-column workbench (>=1280px) and compact single-column flow with single-scroll backup list; visible text `恢复` buttons; simplified single-confirmation random/replace flows; narrowed Tauri CI token permissions to `contents: read` by default.
+- Build configuration: moved `[profile.release]` to the workspace root (thin LTO, `opt-level="z"`, strip; dropped `panic = "abort"`), removed forced `target-cpu=x86-64-v3` and invalid Cargo config sections, removed unused dependencies (`vue-router`, `@vueuse/core`, `tailwindcss-animate`, `tray-icon`, `lazy_static`, `anyhow`, dead platform stubs and dead CSS).
 ## [3.0.1] - 2026-12-22
 
 ### Changed

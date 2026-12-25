@@ -83,10 +83,9 @@ fn check_registry_write_permission() -> PermissionCheckResult {
     use winreg::enums::*;
     use winreg::RegKey;
 
-    let hkcu = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let crypt_path = "SOFTWARE\\Microsoft\\Cryptography";
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
 
-    match hkcu.open_subkey_with_flags(crypt_path, KEY_WRITE) {
+    match hklm.open_subkey_with_flags(crate::model::MACHINE_GUID_KEY, KEY_WRITE | KEY_WOW64_64KEY) {
         Ok(_) => PermissionCheckResult::success(true, "registry_write"),
         Err(e) => {
             let error_kind = e.kind();
@@ -155,18 +154,53 @@ pub fn check_admin_permissions() -> PermissionCheckResult {
     PermissionCheckResult::error("unsupported_platform", "不支持的操作系统", None)
 }
 
-/// 申请提升权限（以管理员身份重启）
-/// 使用 Windows ShellExecute API 触发 UAC 提权对话框
-///
-/// 返回 RestartResult，成功后会延迟退出当前进程
+/// 已启动的提权助手进程句柄（SEE_MASK_NOCLOSEPROCESS），用于非阻塞监控提前退出。
 #[cfg(windows)]
-pub fn run_elevated_helper(request_path: &std::path::Path) -> Result<(), BackupError> {
+pub struct ElevatedProcess(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl ElevatedProcess {
+    /// 非阻塞检查助手是否已退出；已退出时返回退出码。
+    pub fn try_wait(&self) -> Result<Option<u32>, BackupError> {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+
+        let status = unsafe { WaitForSingleObject(self.0, 0) };
+        if status == WAIT_TIMEOUT {
+            return Ok(None);
+        }
+        if status != WAIT_OBJECT_0 {
+            return Err(BackupError::HelperProtocol(format!(
+                "监控提权助手进程失败: {:?}",
+                status.0
+            )));
+        }
+        let mut exit_code = 0u32;
+        unsafe { GetExitCodeProcess(self.0, &mut exit_code) }.map_err(|error| {
+            BackupError::HelperProtocol(format!("读取提权助手退出码失败: {error}"))
+        })?;
+        Ok(Some(exit_code))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ElevatedProcess {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// 申请提升权限并以 ShellExecuteExW 启动提权助手，返回可监控的进程句柄。
+#[cfg(windows)]
+pub fn run_elevated_helper(request_path: &std::path::Path) -> Result<ElevatedProcess, BackupError> {
     use std::env;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 
     let current_exe =
         env::current_exe().map_err(|error| BackupError::ElevationFailed(error.to_string()))?;
@@ -189,30 +223,55 @@ pub fn run_elevated_helper(request_path: &std::path::Path) -> Result<(), BackupE
         .collect();
     let runas_verb: Vec<u16> = OsStr::new("runas").encode_wide().chain(Some(0)).collect();
 
-    let result = unsafe {
-        ShellExecuteW(
-            HWND(0),
-            windows::core::PCWSTR(runas_verb.as_ptr()),
-            windows::core::PCWSTR(exe_wide.as_ptr()),
-            windows::core::PCWSTR(params_wide.as_ptr()),
-            windows::core::PCWSTR(dir_wide.as_ptr()),
-            SHOW_WINDOW_CMD(0),
-        )
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        hwnd: HWND(0),
+        lpVerb: PCWSTR(runas_verb.as_ptr()),
+        lpFile: PCWSTR(exe_wide.as_ptr()),
+        lpParameters: PCWSTR(params_wide.as_ptr()),
+        lpDirectory: PCWSTR(dir_wide.as_ptr()),
+        nShow: 0,
+        ..Default::default()
     };
-    let code = result.0 as isize;
-    if code > 32 {
-        Ok(())
-    } else if matches!(code, 5 | 106 | 1223) {
-        Err(BackupError::ElevationCancelled)
-    } else {
-        Err(BackupError::ElevationFailed(format!(
-            "ShellExecuteW 错误码 {code}"
-        )))
+
+    match unsafe { ShellExecuteExW(&mut info) } {
+        Ok(()) if info.hProcess.0 != 0 => Ok(ElevatedProcess(info.hProcess)),
+        Ok(()) => Err(BackupError::ElevationFailed(
+            "ShellExecuteExW 未返回助手进程句柄".into(),
+        )),
+        Err(error) => {
+            let raw = error.code().0 as u32;
+            let win32 = if raw & 0xFFFF_0000 == 0x8007_0000 {
+                raw & 0xFFFF
+            } else {
+                raw
+            };
+            if matches!(win32, 5 | 106 | 1223) {
+                Err(BackupError::ElevationCancelled)
+            } else {
+                Err(BackupError::ElevationFailed(format!(
+                    "ShellExecuteExW 错误码 {raw}"
+                )))
+            }
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn run_elevated_helper(_request_path: &std::path::Path) -> Result<(), BackupError> {
+pub struct ElevatedProcess;
+
+#[cfg(not(windows))]
+impl ElevatedProcess {
+    pub fn try_wait(&self) -> Result<Option<u32>, BackupError> {
+        Ok(None)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_elevated_helper(
+    _request_path: &std::path::Path,
+) -> Result<ElevatedProcess, BackupError> {
     Err(BackupError::UnsupportedPlatform)
 }
 

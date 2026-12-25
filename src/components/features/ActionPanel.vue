@@ -1,136 +1,109 @@
 <template>
-  <section class="glass-card rounded-2xl p-6 animate-fade-in-up animation-delay-100">
-    <!-- Header -->
-    <div class="flex items-center gap-3 mb-5">
-      <div class="icon-container w-10 h-10 rounded-xl">
-        <Settings class="w-5 h-5 text-purple-400" />
+  <section class="glass-card rounded-2xl p-3 xl:p-4">
+    <div class="flex items-center gap-2.5 mb-2">
+      <div class="icon-container w-8 h-8 rounded-lg shrink-0">
+        <Settings class="w-4 h-4 text-purple-400" />
       </div>
       <div>
-        <h2 class="text-lg font-semibold text-white">管理操作</h2>
-        <p class="text-xs text-slate-400">备份、生成和替换机器码</p>
+        <h2 class="text-base font-semibold text-white leading-tight">管理操作</h2>
       </div>
     </div>
 
-    <!-- Action Buttons -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
       <Button
         variant="secondary"
-        class="w-full h-12 gap-2 group"
-        :disabled="isLoading"
+        class="w-full h-9 text-xs px-2"
+        :disabled="globalBusy"
         @click="handleBackup"
       >
-        <div class="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center group-hover:bg-emerald-500/30 transition-colors">
-          <Save class="w-4 h-4 text-emerald-400" />
-        </div>
-        <span class="font-medium">备份机器码</span>
+        <Save class="w-3.5 h-3.5 text-blue-400 shrink-0" />
+        <span>备份机器码</span>
       </Button>
 
       <Button
-        class="w-full h-12 gap-2 btn-modern group"
-        :disabled="isLoading"
+        variant="default"
+        class="w-full h-9 text-xs px-2"
+        :disabled="globalBusy || writeLocked"
+        :title="writeLocked ? '存在未解决状态不一致，请先处理顶部恢复卡片' : ''"
         @click="handleGenerate"
       >
-        <div class="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
-          <Sparkles class="w-4 h-4 text-white" />
-        </div>
-        <span class="font-medium">随机生成</span>
+        <Sparkles class="w-3.5 h-3.5 text-white shrink-0" />
+        <span>随机生成</span>
       </Button>
 
       <Button
         variant="destructive"
-        class="w-full h-12 gap-2 group"
-        :disabled="isLoading"
+        class="w-full h-9 text-xs px-2"
+        :disabled="globalBusy || writeLocked"
+        :title="writeLocked ? '存在未解决状态不一致，请先处理顶部恢复卡片' : ''"
         @click="handleReplace"
       >
-        <div class="w-8 h-8 rounded-lg bg-red-500/20 flex items-center justify-center group-hover:bg-red-500/30 transition-colors">
-          <Edit3 class="w-4 h-4 text-red-400" />
-        </div>
-        <span class="font-medium">自定义替换</span>
+        <Edit3 class="w-3.5 h-3.5 text-white shrink-0" />
+        <span>自定义替换</span>
       </Button>
     </div>
 
-    <!-- Permission Status -->
-    <div 
-      v-if="!canModify && !isLoading" 
-      class="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20"
+    <!-- 紧凑权限提示：权限独立加载态，不随只读刷新闪烁 -->
+    <div
+      v-if="writeLocked || !hasPermission"
+      class="mt-2 flex items-center gap-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 px-2 py-1 text-[11px] text-amber-200 leading-snug"
     >
-      <div class="flex items-start gap-3">
-        <div class="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center shrink-0">
-          <AlertCircle class="w-4 h-4 text-amber-400" />
-        </div>
-        <div class="flex-1">
-          <p class="text-sm font-medium text-amber-400 mb-1">
-            当前为普通权限
-          </p>
-          <p class="text-xs text-amber-400/70 leading-relaxed">
-            修改时只会为一次机器码写入弹出 UAC，由窄权限助手完成；不会提升整个界面进程。
-          </p>
-        </div>
-      </div>
+      <ShieldAlert class="w-3.5 h-3.5 text-amber-300 shrink-0" />
+      <span>{{ writeLocked ? '存在未解决的写入冲突：新替换已暂停，请先处理上方恢复卡。' : '当前为普通权限：可直接使用，写入时会弹一次系统 UAC 授权。' }}</span>
     </div>
-
-    <div 
-      v-else-if="canModify && !isLoading" 
-      class="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20"
+    <div
+      v-else
+      class="mt-2 flex items-center gap-1.5 rounded-lg bg-slate-900/50 border border-slate-800 px-2 py-1 text-[11px] text-slate-300 leading-snug"
     >
-      <div class="flex items-start gap-3">
-        <div class="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
-          <CheckCircle2 class="w-4 h-4 text-emerald-400" />
-        </div>
-        <div class="flex-1">
-          <p class="text-sm font-medium text-emerald-400 mb-1">
-            管理员权限已获取
-          </p>
-          <p class="text-xs text-emerald-400/70 leading-relaxed">
-            您可以执行所有操作，包括修改注册表。
-          </p>
-        </div>
-      </div>
+      <ShieldCheck class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+      <span>已获取管理员权限，写入与恢复时可直接执行。</span>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { storeToRefs } from 'pinia';
-import { Settings, Save, Sparkles, Edit3, AlertCircle, CheckCircle2 } from 'lucide-vue-next';
-import { useMachineIdStore, useBackupStore, useDialogStore } from '@stores';
+import { Settings, Save, Sparkles, Edit3, ShieldAlert, ShieldCheck } from 'lucide-vue-next';
+import { useMachineIdStore, useBackupStore, useDialogStore, useToastStore } from '@stores';
 import Button from '@components/ui/Button.vue';
 
 const machineIdStore = useMachineIdStore();
 const backupStore = useBackupStore();
 const dialogStore = useDialogStore();
+const toastStore = useToastStore();
 
-const { canModify, isLoading } = storeToRefs(machineIdStore);
+const { hasPermission, operationBusy, isLoading: readLoading, recoveryReport } = storeToRefs(machineIdStore);
+const writeLocked = computed(() => recoveryReport.value?.status === 'inconsistent');
+const { isLoading: backupLoading } = storeToRefs(backupStore);
+
+const globalBusy = computed(
+  () => operationBusy.value || backupLoading.value || readLoading.value
+);
 
 async function handleBackup() {
-  // 每次手动备份都是新的、带校验和的原始值快照；去重不阻止创建写前影像。
-  const result = await backupStore.createBackup('手动备份');
+  if (globalBusy.value) return;
+  // 不再预填“手动备份”文字，由操作来源标签表达类型；后端传 null。
+  const result = await backupStore.createBackup(undefined);
   if (result.success) {
-    await dialogStore.showSuccess(
-      '备份成功',
-      `已保存经过校验的原始快照：${result.data?.guid || ''}`
-    );
+    toastStore.showToast(`已保存当前机器码原始快照：${result.data?.guid || ''}`, {
+      type: 'success',
+      title: '备份成功',
+    });
+  } else if (result.code === 'elevationCancelled') {
+    toastStore.showToast('已取消授权，未创建备份', { type: 'info' });
   } else {
     await dialogStore.showError('备份失败', result.error || '备份过程中发生错误');
   }
 }
 
-async function handleGenerate() {
-  const confirmed = await dialogStore.showConfirm({
-    title: '确认随机生成',
-    message: '确定要随机生成新的机器码吗？当前机器码将被替换。',
-    confirmText: '生成',
-    cancelText: '取消',
-    variant: 'default',
-    type: 'confirm',
-  });
-
-  if (confirmed) {
-    dialogStore.openGenerateModal();
-  }
+function handleGenerate() {
+  if (globalBusy.value || writeLocked.value) return;
+  dialogStore.openGenerateModal();
 }
 
-async function handleReplace() {
+function handleReplace() {
+  if (globalBusy.value || writeLocked.value) return;
   dialogStore.openReplaceModal();
 }
 </script>

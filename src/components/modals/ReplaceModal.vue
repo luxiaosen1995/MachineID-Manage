@@ -1,286 +1,238 @@
 <template>
-  <Teleport to="body">
-    <Transition name="fade">
-      <div
-        v-if="replaceModalVisible"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-        @click="close"
-      >
-        <Transition name="scale">
-          <div
-            v-if="replaceModalVisible"
-            class="bg-slate-800 border border-slate-700 rounded-xl p-6 max-w-lg w-full shadow-2xl"
-            @click.stop
-          >
-            <!-- 头部 -->
-            <div class="flex items-center justify-between mb-4">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center">
-                  <Edit3 class="w-5 h-5 text-red-400" />
-                </div>
-                <div>
-                  <h3 class="text-lg font-semibold text-white">自定义替换 MachineGuid</h3>
-                  <p class="text-sm text-slate-400">使用指定的 GUID 替换当前机器码</p>
-                </div>
-              </div>
-              <button
-                class="text-slate-400 hover:text-white transition-colors"
-                aria-label="关闭"
-                @click="close"
-              >
-                <X class="w-5 h-5" />
-              </button>
-            </div>
+  <BaseDialog
+    :open="replaceModalVisible"
+    title="自定义替换 MachineGuid"
+    :busy="isBusy"
+    max-width-class="max-w-lg"
+    @update:open="onUpdateOpen"
+  >
+    <template #description>
+      写前自动保存并校验当前快照，确认后直接写入并读回核对；第三方授权缓存不在修改范围内。
+    </template>
 
-            <!-- 警告提示 -->
-            <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg mb-4">
-              <p class="text-sm text-amber-400 flex items-center gap-2">
-                <AlertTriangle class="w-4 h-4" />
-                替换前将自动备份当前机器码
-              </p>
-            </div>
-
-            <div class="space-y-4">
-              <!-- GUID 输入 -->
-              <div>
-                <label class="block text-sm font-medium text-slate-300 mb-2">
-                  新的 MachineGuid
-                  <span class="text-slate-500 text-xs ml-1">(格式: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX)</span>
-                </label>
-                <div class="relative">
-                  <input
-                    v-model="guidInput"
-                    type="text"
-                    placeholder="550E8400-E29B-41D4-A716-446655440000"
-                    maxlength="36"
-                    class="w-full px-3 py-2 bg-slate-900 border rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono uppercase transition-all duration-200"
-                    :class="inputBorderClass"
-                    @input="handleInput"
-                    @blur="handleBlur"
-                  />
-                  <!-- 验证状态图标 -->
-                  <div class="absolute right-3 top-1/2 -translate-y-1/2">
-                    <CheckCircle2
-                      v-if="isValid && guidInput.length === 36"
-                      class="w-5 h-5 text-emerald-400"
-                    />
-                    <XCircle
-                      v-else-if="!isValid && guidInput.length > 0 && isTouched"
-                      class="w-5 h-5 text-red-400"
-                    />
-                  </div>
-                </div>
-                <!-- 格式提示 -->
-                <div class="mt-2 space-y-1">
-                  <p class="text-xs" :class="formatHintClass">
-                    <Info v-if="!isTouched || isValid" class="w-3 h-3 inline mr-1" />
-                    <AlertCircle v-else class="w-3 h-3 inline mr-1" />
-                    {{ formatHintText }}
-                  </p>
-                  <!-- 字符计数 -->
-                  <p class="text-xs text-slate-500 text-right">
-                    {{ guidInput.length }} / 36
-                  </p>
-                </div>
-              </div>
-
-              <!-- 描述输入 -->
-              <div>
-                <label class="block text-sm font-medium text-slate-300 mb-2">
-                  描述 (可选)
-                </label>
-                <input
-                  v-model="description"
-                  type="text"
-                  placeholder="为什么要替换这个机器码"
-                  maxlength="200"
-                  class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-                <p class="mt-1 text-xs text-slate-500 text-right">
-                  {{ description.length }} / 200
-                </p>
-              </div>
-
-              <!-- 预览区域 -->
-              <div v-if="isValid" class="p-3 bg-slate-900/50 border border-slate-700 rounded-lg">
-                <p class="text-xs text-slate-400 mb-1">预览</p>
-                <p class="text-sm font-mono text-emerald-400">{{ formattedGuid }}</p>
-              </div>
-            </div>
-
-            <!-- 按钮 -->
-            <div class="flex justify-end gap-3 mt-6">
-              <Button variant="outline" @click="close" :disabled="isLoading">
-                取消
-              </Button>
-              <Button
-                variant="destructive"
-                :disabled="!isValid || isLoading"
-                :loading="isLoading"
-                @click="handleReplace"
-              >
-                <span v-if="isLoading">替换中...</span>
-                <span v-else>确认替换</span>
-              </Button>
-            </div>
-          </div>
-        </Transition>
+    <div class="space-y-3 pb-1">
+      <!-- 新旧值对比 -->
+      <div class="rounded-xl border border-slate-700 bg-slate-900/60 p-3 space-y-2 text-xs">
+        <div class="flex items-start justify-between gap-3">
+          <span class="text-slate-400 shrink-0 pt-0.5">当前值</span>
+          <code class="font-mono text-slate-300 text-right break-all min-w-0">{{ currentGuid || '未读取到' }}</code>
+        </div>
+        <div class="flex items-center gap-2 text-blue-400 text-[11px]">
+          <ArrowDown class="w-3 h-3 shrink-0" />
+          <span>替换为</span>
+        </div>
+        <div class="flex items-start justify-between gap-3">
+          <span class="text-slate-400 shrink-0 pt-0.5">新值</span>
+          <code class="font-mono font-semibold text-right break-all min-w-0" :class="guidInput ? (isValid ? 'text-blue-300' : 'text-slate-400') : 'text-slate-500 font-normal'">{{ formattedGuid || '（待输入）' }}</code>
+        </div>
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- 输入 -->
+      <div>
+        <label for="replace-guid-input" class="block text-xs font-medium text-slate-300 mb-1.5">
+          新的 MachineGuid
+        </label>
+        <input
+          id="replace-guid-input"
+          v-model="guidInput"
+          type="text"
+          placeholder="粘贴或输入新的 36 位 GUID"
+          maxlength="36"
+          :disabled="isBusy"
+          class="w-full px-3 py-2 bg-slate-900 border rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm transition-colors disabled:opacity-60"
+          :class="inputBorderClass"
+          @input="handleInput"
+          @blur="handleBlur"
+        />
+        <div class="mt-1.5 flex items-start justify-between gap-3 text-xs">
+          <p class="min-w-0 leading-snug" :class="hintClass">{{ hintText }}</p>
+          <span class="shrink-0 tabular-nums text-slate-500 text-[11px]">{{ guidInput.length }} / 36</span>
+        </div>
+      </div>
+
+      <!-- 说明 -->
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="replace-desc-input" class="text-xs font-medium text-slate-300">本次说明（可选）</label>
+          <span class="text-[11px] text-slate-500 tabular-nums">{{ description.length }} / 200</span>
+        </div>
+        <input
+          id="replace-desc-input"
+          v-model="description"
+          type="text"
+          placeholder="可选：记录本次替换原因"
+          maxlength="200"
+          :disabled="isBusy"
+          class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+        />
+      </div>
+
+      <!-- 权限与 UAC 提示 -->
+      <div
+        class="rounded-lg border px-3 py-2 text-xs leading-relaxed flex items-start gap-2"
+        :class="hasPermission ? 'border-slate-700 bg-slate-900/40 text-slate-300' : 'border-amber-500/25 bg-amber-500/10 text-amber-200'"
+      >
+        <ShieldAlert v-if="!hasPermission" class="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-300" />
+        <ShieldCheck v-else class="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-400" />
+        <span>
+          {{
+            hasPermission
+              ? '已具备管理员权限：确认后直接写入并自动保护当前值，不再弹出 UAC。'
+              : '当前为普通权限：确认后将弹出一次系统 UAC 授权，仅需为本次写入授权。'
+          }}
+        </span>
+      </div>
+
+      <!-- 内联结果提示 -->
+      <div
+        v-if="submitMessage"
+        role="status"
+        class="rounded-lg border px-3 py-2 text-xs leading-relaxed whitespace-pre-line break-words"
+        :class="submitMessageType === 'warning'
+          ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+          : 'border-red-500/30 bg-red-500/10 text-red-200'"
+      >
+        {{ submitMessage }}
+      </div>
+    </div>
+
+    <template #footer>
+      <Button variant="outline" :disabled="isBusy" @click="close">取消</Button>
+      <Button
+        variant="default"
+        :disabled="!isValid || isBusy"
+        :loading="operationBusy"
+        @click="handleReplace"
+      >
+        确认替换
+      </Button>
+    </template>
+  </BaseDialog>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { X, AlertTriangle, Edit3, CheckCircle2, XCircle, Info, AlertCircle } from 'lucide-vue-next';
-import { useDialogStore, useMachineIdStore } from '@stores';
-import { isValidGuid } from '@utils';
+import { storeToRefs } from 'pinia';
+import { ArrowDown, ShieldAlert, ShieldCheck } from 'lucide-vue-next';
+import { useDialogStore, useMachineIdStore, useToastStore } from '@stores';
+import { getGuidValidationError } from '@utils';
 import Button from '@components/ui/Button.vue';
+import BaseDialog from '@components/ui/BaseDialog.vue';
 
 const dialogStore = useDialogStore();
 const machineIdStore = useMachineIdStore();
+const toastStore = useToastStore();
 
-const replaceModalVisible = computed(() => dialogStore.replaceModalVisible);
-const { isLoading } = machineIdStore;
+const { replaceModalVisible } = storeToRefs(dialogStore);
+const { currentGuid, hasPermission, isLoading, operationBusy } = storeToRefs(machineIdStore);
 
 const guidInput = ref('');
 const description = ref('');
 const isTouched = ref(false);
+const submitMessage = ref('');
+const submitMessageType = ref<'warning' | 'error'>('error');
 
-// 格式化 GUID（转为大写）
-const formattedGuid = computed(() => {
-  return guidInput.value.toUpperCase();
-});
+// storeToRefs 保证响应式；兼容 isLoading 与新的 operationBusy。
+const isBusy = computed(() => operationBusy.value || isLoading.value);
+const formattedGuid = computed(() => guidInput.value.toUpperCase());
+const guidError = computed(() => getGuidValidationError(guidInput.value, currentGuid.value || undefined));
+const isValid = computed(() => guidInput.value.length === 36 && guidError.value === null);
 
-// 验证 GUID 格式
-const isValid = computed(() => isValidGuid(guidInput.value));
-
-// 输入框边框样式
 const inputBorderClass = computed(() => {
-  if (!isTouched.value) return 'border-slate-700';
-  if (guidInput.value.length === 0) return 'border-slate-700';
-  if (isValid.value) return 'border-emerald-500/50 focus:border-emerald-500';
-  return 'border-red-500/50 focus:border-red-500';
+  if (!guidInput.value || !isTouched.value) return 'border-slate-700';
+  if (isValid.value) return 'border-emerald-500/50 focus:ring-emerald-500/40';
+  return 'border-red-500/50 focus:ring-red-500/40';
 });
 
-// 格式提示文本样式
-const formatHintClass = computed(() => {
-  if (!isTouched.value) return 'text-slate-500';
-  if (guidInput.value.length === 0) return 'text-slate-500';
-  if (isValid.value) return 'text-emerald-400';
-  return 'text-red-400';
+const hintText = computed(() => {
+  if (!guidInput.value) {
+    return '格式示例：8-4-4-4-12 位十六进制（XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX）';
+  }
+  if (guidError.value) return guidError.value;
+  return 'GUID 格式正确，可执行替换';
 });
 
-// 格式提示文本
-const formatHintText = computed(() => {
-  if (!isTouched.value) {
-    return '请输入 36 位 GUID，格式: 550E8400-E29B-41D4-A716-446655440000';
-  }
-  if (guidInput.value.length === 0) {
-    return '请输入 36 位 GUID，格式: 550E8400-E29B-41D4-A716-446655440000';
-  }
-  if (isValid.value) {
-    return 'GUID 格式正确';
-  }
-  if (guidInput.value.length !== 36) {
-    return `长度错误: 当前 ${guidInput.value.length} 位，需要 36 位`;
-  }
-  return '格式错误: 请使用 XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX 格式';
+const hintClass = computed(() => {
+  if (!guidInput.value) return 'text-slate-400';
+  return guidError.value ? 'text-red-300' : 'text-emerald-300';
 });
 
-// 处理输入
 function handleInput(event: Event) {
   const target = event.target as HTMLInputElement;
-  // 自动转换为大写
-  guidInput.value = target.value.toUpperCase();
-  // 限制只能输入十六进制字符和连字符
-  guidInput.value = guidInput.value.replace(/[^0-9A-F-]/g, '');
+  const cleaned = target.value.toUpperCase().replace(/[^0-9A-F-]/g, '').slice(0, 36);
+  guidInput.value = cleaned;
+  target.value = cleaned;
+  submitMessage.value = '';
 }
 
-// 处理失焦
 function handleBlur() {
   isTouched.value = true;
 }
 
-// 关闭对话框
-function close() {
+function resetForm() {
   guidInput.value = '';
   description.value = '';
   isTouched.value = false;
+  submitMessage.value = '';
+}
+
+function close() {
+  if (isBusy.value) return;
+  resetForm();
   dialogStore.closeReplaceModal();
 }
 
-// 处理替换
+function onUpdateOpen(value: boolean) {
+  if (!value) close();
+}
+
 async function handleReplace() {
-  if (!isValid.value) return;
+  if (!isValid.value || isBusy.value) return;
+  submitMessage.value = '';
 
-  const confirmed = await dialogStore.showConfirm({
-    title: '最终确认',
-    message: `确定要将机器码替换为 ${formattedGuid.value} 吗？\n\n此操作将修改系统注册表，请确保您了解此操作的影响。`,
-    confirmText: '确认替换',
-    cancelText: '取消',
-    variant: 'destructive',
-    type: 'warning',
-  });
+  const result = await machineIdStore.writeMachineId(
+    formattedGuid.value,
+    description.value.trim() || undefined
+  );
 
-  if (confirmed) {
-    const result = await machineIdStore.writeMachineId(
-      formattedGuid.value,
-      description.value
-    );
+  if (result.success) {
+    resetForm();
+    dialogStore.closeReplaceModal();
+    toastStore.showToast(result.message || '机器码已成功替换并读回确认', {
+      type: 'success',
+      title: '替换成功',
+    });
+    if (result.warnings?.length) {
+      toastStore.showToast(result.warnings.join('\n'), { type: 'warning', title: '后续记录提醒' });
+    }
+    return;
+  }
 
-    if (result.success) {
-      close();
-      await dialogStore.showSuccess('替换成功', result.message || '机器码已成功替换');
-      if (result.warnings?.length) {
-        await dialogStore.showWarning('后续记录提醒', result.warnings.join('\n'));
-      }
-    } else if (result.status === 'rolledBack') {
-      await dialogStore.showError(
-        '替换未生效，原值已确认',
-        result.message || '写入校验失败，但已确认原 MachineGuid 未改变。'
-      );
-    } else if (result.status === 'inconsistent') {
-      await dialogStore.showError(
-        '状态不一致，请立即恢复',
-        result.message || '回滚未成功，请关闭所有修改操作，并在恢复提示中从备份还原。'
-      );
-    } else {
-      await dialogStore.showError('替换失败', result.error || '替换过程中发生错误');
+  if (result.code === 'elevationCancelled') {
+    submitMessage.value = '已取消 UAC 授权，未执行任何修改；输入已保留，可再次确认重试。';
+    toastStore.showToast('已取消管理员授权（UAC），机器码未改动', { type: 'info' });
+    return;
+  }
+
+  const message = result.error || result.message || '替换过程中发生错误';
+  submitMessage.value = message;
+  if (result.status === 'rolledBack') {
+    submitMessageType.value = 'warning';
+    toastStore.showToast(message, { type: 'warning', title: '替换未生效，原值未变' });
+  } else {
+    submitMessageType.value = 'error';
+    if (result.status === 'inconsistent') {
+      await machineIdStore.checkRecovery();
+      await dialogStore.showError('状态不一致，请立即处理', message);
     }
   }
 }
 
-// 监听对话框打开状态
-watch(replaceModalVisible, (visible) => {
-  if (visible) {
-    // 打开时重置状态
-    guidInput.value = '';
-    description.value = '';
-    isTouched.value = false;
-  }
-});
+watch(
+  replaceModalVisible,
+  (visible) => {
+    if (visible) resetForm();
+  },
+  { immediate: true }
+);
 </script>
-
-<style scoped>
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-
-.scale-enter-active,
-.scale-leave-active {
-  transition: transform 0.2s ease, opacity 0.2s ease;
-}
-
-.scale-enter-from,
-.scale-leave-to {
-  transform: scale(0.95);
-  opacity: 0;
-}
-</style>

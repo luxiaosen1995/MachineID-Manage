@@ -25,6 +25,7 @@ export default [
       'test-results/**',
       'coverage/**',
       'playwright-report/**',
+      '.vitest/**',
     ],
   },
   {
@@ -42,6 +43,10 @@ export default [
     },
     plugins: { '@typescript-eslint': tsPlugin },
     rules: sharedRules,
+  },
+  {
+    files: ['tests/security/**/*.ts'],
+    rules: { 'no-regex-spaces': 'off' },
   },
   {
     files: ['src/**/*.vue'],

@@ -41,6 +41,15 @@ describe("发布工作流契约", () => {
     expect(onBlock).toMatch(/pull_request:\s*\n\s+branches: \[main, master\]/);
   });
 
+  it("令牌权限最小化：默认只读，仅 create-release 获得写权限", () => {
+    expect(workflow).toMatch(/\npermissions:\s*\n  contents: read\n/);
+    expect(jobBlock("quality-check")).not.toContain("contents: write");
+    expect(jobBlock("security-audit")).not.toContain("contents: write");
+    expect(jobBlock("test")).not.toContain("contents: write");
+    expect(jobBlock("release-windows")).not.toContain("contents: write");
+    expect(jobBlock("create-release")).toContain("contents: write");
+  });
+
   it("质量、安全和测试三道门禁都执行真实检查", () => {
     const quality = jobBlock("quality-check");
     for (const command of [

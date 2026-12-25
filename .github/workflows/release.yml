@@ -9,7 +9,7 @@ on:
     branches: [main, master]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   NODE_VERSION: "22"
@@ -220,6 +220,8 @@ jobs:
   create-release:
     needs: [release-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 15
     if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     steps:

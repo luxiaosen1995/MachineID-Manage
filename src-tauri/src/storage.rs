@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,10 @@ impl DataPaths {
 
     pub fn integrity_key(&self) -> PathBuf {
         self.root.join("integrity.key")
+    }
+
+    pub fn rescue_snapshots(&self) -> PathBuf {
+        self.root.join("rescue-snapshots")
     }
 
     pub fn ensure(&self) -> Result<(), BackupError> {
@@ -203,6 +207,10 @@ pub struct BackupStore {
     pub backups: Vec<BackupRecord>,
     #[serde(default)]
     pub notes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub operation_notes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub aborted_operations: BTreeSet<String>,
 }
 
 impl BackupStore {
@@ -211,24 +219,46 @@ impl BackupStore {
             schema_version: SCHEMA_VERSION,
             backups: Vec::new(),
             notes: BTreeMap::new(),
+            operation_notes: BTreeMap::new(),
+            aborted_operations: BTreeSet::new(),
         }
     }
 
     pub fn load(paths: &DataPaths) -> Result<Self, BackupError> {
+        fn read_checked(path: &Path) -> Result<BackupStore, BackupError> {
+            let bytes = fs::read(path).map_err(storage_error)?;
+            let store: BackupStore = serde_json::from_slice(&bytes)
+                .map_err(|error| BackupError::StorageError(format!("备份库 JSON 损坏: {error}")))?;
+            if store.schema_version != SCHEMA_VERSION {
+                return Err(BackupError::StorageError(format!(
+                    "不支持的备份库版本 {}",
+                    store.schema_version
+                )));
+            }
+            Ok(store)
+        }
+
         let path = paths.backups();
         if !path.exists() {
             return Ok(Self::new());
         }
-        let bytes = fs::read(&path).map_err(storage_error)?;
-        let store: Self = serde_json::from_slice(&bytes)
-            .map_err(|error| BackupError::StorageError(format!("备份库 JSON 损坏: {error}")))?;
-        if store.schema_version != SCHEMA_VERSION {
-            return Err(BackupError::StorageError(format!(
-                "不支持的备份库版本 {}",
-                store.schema_version
-            )));
+        match read_checked(&path) {
+            Ok(store) => Ok(store),
+            Err(main_error) => {
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("backups.json");
+                let bak = path.with_file_name(format!("{filename}.bak"));
+                if bak.is_file() {
+                    if let Ok(previous) = read_checked(&bak) {
+                        // 仅回读上一代副本，不覆盖主文件以便保留现场。
+                        return Ok(previous);
+                    }
+                }
+                Err(main_error)
+            }
         }
-        Ok(store)
     }
 
     pub fn save(&self, paths: &DataPaths) -> Result<(), BackupError> {
@@ -265,6 +295,7 @@ pub struct ExportResult {
     pub path: String,
     pub count: usize,
     pub sha256: String,
+    pub skipped_invalid_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -281,12 +312,14 @@ pub fn export_bundle(
     key: &IntegrityKey,
 ) -> Result<ExportResult, BackupError> {
     let store = BackupStore::load(paths)?;
+    let total_records = store.backups.len();
     let mut records = Vec::new();
     for record in store.backups {
         if key.verify_record(&record).is_ok() {
             records.push(record);
         }
     }
+    let skipped_invalid_count = total_records - records.len();
     if records.is_empty() {
         return Err(BackupError::InvalidBackup("没有可导出的有效备份".into()));
     }
@@ -309,6 +342,7 @@ pub fn export_bundle(
         path: target.to_string_lossy().into_owned(),
         count: bundle.records.len(),
         sha256: sha256_hex(&bytes),
+        skipped_invalid_count,
     })
 }
 
@@ -345,7 +379,7 @@ pub fn import_bundle(
     let mut seen = HashSet::new();
     for record in &bundle.records {
         if !seen.insert(record.id.clone()) {
-            return Err(BackupError::InvalidBackup(format!(
+            return Err(BackupError::ImportConflict(format!(
                 "导入文件包含重复记录 {}",
                 record.id
             )));
@@ -362,14 +396,17 @@ pub fn import_bundle(
                 skipped += 1;
             }
             Some(_) => {
-                return Err(BackupError::InvalidBackup(format!(
+                return Err(BackupError::ImportConflict(format!(
                     "记录 ID 冲突且内容不同: {}",
                     record.id
                 )));
             }
             None => {
                 if let Some(note) = bundle.notes.get(&record.id) {
-                    store.notes.insert(record.id.clone(), note.clone());
+                    let trimmed: String = note.trim().chars().take(200).collect();
+                    if !trimmed.is_empty() {
+                        store.notes.insert(record.id.clone(), trimmed);
+                    }
                 }
                 store.backups.push(re_signed);
                 imported += 1;
@@ -517,4 +554,124 @@ pub fn migrate_legacy_backups(
         store.save(paths)?;
     }
     Ok(imported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::BackupReason;
+    use tempfile::TempDir;
+
+    const A: &str = "550e8400-e29b-41d4-a716-446655440000";
+    const B: &str = "12345678-1234-4234-8234-123456789012";
+
+    fn signed(id: &str, guid: &str, ts: u64, key: &IntegrityKey) -> BackupRecord {
+        let mut record = BackupRecord::new(
+            id.into(),
+            format!("op_{id}"),
+            &RawRegistryValue::from_guid(guid),
+            BackupReason::Manual,
+        )
+        .unwrap();
+        record.timestamp = ts;
+        key.sign_record(record).unwrap()
+    }
+
+    #[test]
+    fn corrupted_main_store_falls_back_to_bak_without_overwriting_main() {
+        let dir = TempDir::new().unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        let key = IntegrityKey::test_key();
+        let mut first = BackupStore::new();
+        first.backups.push(signed("rec_1", A, 1, &key));
+        first.save(&paths).unwrap();
+        let mut second = first.clone();
+        second.backups.push(signed("rec_2", B, 2, &key));
+        second.save(&paths).unwrap();
+
+        assert_eq!(BackupStore::load(&paths).unwrap().backups.len(), 2);
+        let bak_path = paths.backups().with_file_name("backups.json.bak");
+        assert!(bak_path.exists());
+
+        fs::write(paths.backups(), b"{broken json").unwrap();
+        let recovered = BackupStore::load(&paths).unwrap();
+        assert_eq!(recovered.backups.len(), 1);
+        assert_eq!(recovered.backups[0].id, "rec_1");
+        assert_eq!(
+            fs::read(paths.backups()).unwrap(),
+            b"{broken json",
+            "回退读取不得静默覆盖主文件"
+        );
+
+        fs::write(
+            paths.backups(),
+            br#"{"schemaVersion":99,"backups":[],"notes":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(BackupStore::load(&paths).unwrap().backups.len(), 1);
+
+        fs::remove_file(bak_path).unwrap();
+        assert!(BackupStore::load(&paths).is_err());
+    }
+
+    #[test]
+    fn import_conflict_notes_limit_and_export_skipped_count() {
+        let dir1 = TempDir::new().unwrap();
+        let dir2 = TempDir::new().unwrap();
+        let paths1 = DataPaths::at(dir1.path().join("data"));
+        let paths2 = DataPaths::at(dir2.path().join("data"));
+        let key = IntegrityKey::test_key();
+
+        let mut store1 = BackupStore::new();
+        store1.backups.push(signed("rec_1", A, 1, &key));
+        store1.save(&paths1).unwrap();
+
+        let bundle_path = dir1.path().join("bundle.json");
+        let exported = export_bundle(&paths1, &bundle_path, &key).unwrap();
+        assert_eq!(exported.count, 1);
+        assert_eq!(exported.skipped_invalid_count, 0);
+        assert_eq!(
+            serde_json::to_value(&exported).unwrap()["skippedInvalidCount"],
+            0
+        );
+
+        let mut bundle: BackupBundle =
+            serde_json::from_slice(&fs::read(&bundle_path).unwrap()).unwrap();
+        bundle
+            .notes
+            .insert("rec_1".into(), format!("  {}  ", "备".repeat(250)));
+        fs::write(&bundle_path, serde_json::to_vec(&bundle).unwrap()).unwrap();
+        let imported = import_bundle(&paths2, &bundle_path, &key).unwrap();
+        assert_eq!(imported.imported, 1);
+        let store2 = BackupStore::load(&paths2).unwrap();
+        assert_eq!(
+            store2.notes.get("rec_1").map(|s| s.chars().count()),
+            Some(200)
+        );
+        assert!(store2.notes.get("rec_1").unwrap().starts_with("备"));
+
+        let mut conflicting = bundle.clone();
+        conflicting.records[0].raw_data_hex = RawRegistryValue::from_guid(B).raw_data_hex;
+        conflicting.records[0].guid = B.to_ascii_uppercase();
+        conflicting.records[0].sha256 = conflicting.records[0].compute_sha256().unwrap();
+        let conflict_path = dir1.path().join("conflict.json");
+        fs::write(&conflict_path, serde_json::to_vec(&conflicting).unwrap()).unwrap();
+        let conflict = import_bundle(&paths2, &conflict_path, &key);
+        assert!(matches!(conflict, Err(BackupError::ImportConflict(_))));
+        assert_eq!(conflict.unwrap_err().kind(), "importConflict");
+
+        let mut mixed = store1.clone();
+        mixed
+            .backups
+            .push(signed("rec_bad", B, 3, &IntegrityKey::test_key()));
+        mixed.backups[1].hmac_sha256 = "00".repeat(32);
+        mixed.save(&paths1).unwrap();
+        let partial = export_bundle(&paths1, &dir1.path().join("partial.json"), &key).unwrap();
+        assert_eq!(partial.count, 1);
+        assert_eq!(partial.skipped_invalid_count, 1);
+        assert_eq!(
+            serde_json::to_value(&partial).unwrap()["skippedInvalidCount"],
+            1
+        );
+    }
 }
